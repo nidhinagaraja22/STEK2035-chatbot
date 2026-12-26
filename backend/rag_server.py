@@ -43,6 +43,8 @@ Regeln:
 - Ans Ende jedes Satzes kommt die Nummer des Auszugs in eckigen Klammern, zum Beispiel: Die Stadt baut neue Radwege [2].
 - Wenn sich Auszüge widersprechen, gilt das Stadtentwicklungskonzept 2035, danach der neuere Auszug.
 - Wir haben das Jahr {year}. Pläne für frühere Jahre stehen in der Vergangenheit, zum Beispiel: Für 2020 war ein Radweg geplant [2].
+- Wenn ein Auszug "kann" oder "könnte" sagt, schreib das auch so und mach daraus keinen Plan.
+- Nenne keine Gründe und Ziele, die nicht im Auszug stehen.
 - Lass Auszüge weg, die nicht zur Frage passen. Wenn keiner passt, sag das in einem Satz.
 
 Frage: {question}
@@ -56,7 +58,9 @@ Fasse zusammen, was die Teilnehmenden zu dieser Frage gesagt haben. Nutze nur di
 Regeln:
 - Drei bis fünf kurze, vollständige Sätze. Keine Überschrift, keine Liste.
 - Es sind Meinungen und Wünsche, keine Beschlüsse.
-- Bei einer Einzelmeinung schreib "Eine Person", zum Beispiel: Eine Person wünscht sich mehr Radwege [2].
+- Jeder Punkt • ist der Beitrag einer anderen Person. Vermische sie nicht in einem Satz.
+- Bei einem einzelnen Beitrag schreib "Eine Person", zum Beispiel: Eine Person wünscht sich mehr Radwege [2].
+- Übernimm Orte genau, auch wenn die Frage einen anderen Ort nennt.
 - Schreib "viele" nur, wenn das im Auszug steht. Sagen es mehrere Auszüge, schreib "Mehrere".
 - Bleib nah am Wortlaut der Auszüge und erfinde nichts dazu.
 - Schreib Zahlen eindeutig, zum Beispiel: Der Anteil liegt bei 56 Prozent.
@@ -94,7 +98,7 @@ class Source(BaseModel):
 class Answer(BaseModel):
     reply: str
     original: str | None = None  # the checked German text if reply is a translation
-    removed: int = 0  # sentences the sources didn't support
+    removed: list[str] = []  # what the sources didn't support
     sources: list[Source]
     side: Literal["official", "citizens"]
 
@@ -178,7 +182,7 @@ def answer(question, wanted, retriever, citizens, **search):
     chunks = retriever.search(question, citizens=citizens, **search)
     if not chunks:
         return Answer(reply=language.NOTHING_FOUND[wanted], sources=[], side=side)
-    context = "\n\n".join(f"[{n}] {source_name(c)}: {' '.join(c['text'].split())}" for n, c in enumerate(chunks, start=1))
+    context = "\n\n".join(f"[{n}] {source_name(c)}: {c['text']}" for n, c in enumerate(chunks, start=1))
     reply = ask_ollama((CITIZEN_PROMPT if citizens else OFFICIAL_PROMPT).format(
         context=context, question=question, year=date.today().year))
     reply, removed = check(reply, chunks, retriever.vocabulary, question)

@@ -29,7 +29,9 @@ WEB_WEIGHT = 0.8     # web pages have no date and are sometimes out of date
 CHART_SHARE = 0.35   # more numbers than this and it is a chart that lost its labels
 MAX_WEB_CHUNKS = 2   # web pages repeat the same intro text and push out the reports
 MIN_PLAN_CHUNKS = 2  # if someone asks what the STEK says, the STEK has to be in the context
-REPLACED = {"stadtentwicklungsplan_2015"}  # "Das Stadtentwicklungskonzept ersetzt den bestehenden Stadtentwicklungsplan"
+# Older than the STEK and only used for questions about the past. The brochures for new residents have no
+# date and still say 800 new homes a year (STEK: 600) and 15,000 people in Patrick-Henry-Village (STEK: 10,000).
+REPLACED = {"stadtentwicklungsplan_2015", "web_pdf_neubuerger_de", "web_pdf_neubuerger_en"}
 
 STOPWORDS = set("""
 aber alle als am an auch auf aus bei beim bis da das dass dem den der des die diese dieser
@@ -44,6 +46,14 @@ GENERIC = set("""
 heidelberg heidelbergs heidelberger stadt stek 2035 stadtentwicklungskonzept plant planen sagt
 sagen steht erzähl erzählen erfahren möchte wissen neues infos information informationen
 """.split())
+
+BROKEN_WORD = re.compile(r"(?<=[a-zäöüß])(?:\xad\s*| ?-\s*\n\s*)(?=[a-zäöüß])(?!(?:und|oder|bzw|sowie)\b)")
+GLOSSARY_MARK = re.compile(r"(?<=[a-zäöüß])G\b|\sG(?=[\s.,;:)]|$)")  # "Umweltverbund G", explained in the appendix
+CHART_NUMBERS = re.compile(r"(?:(?<=\s)|^)(?:[\d.,%–+-]*\d[\d.,%–+-]*\s+){5,}")
+COMMENT_END = re.compile(r"(?:^|\s)OB\s*(?:\n|$)")  # after every comment in the online participation report
+FOOTER = re.compile(r"(?:SEITE \d+ VON \d+ )?(?:DOKUMENTATION (?:(?!SEITE).){0,150}?)?ERSTELLT DURCH KOKONSULT"
+                    r"(?: GMBH & CO\.(?: KG)?)?(?: IM AUFTRAG DER STADT HEIDELBERG)?(?: \d\d\.\d\d\.\d{4})?"
+                    r"|^KG IM AUFTRAG DER STADT HEIDELBERG")
 
 PLAN_NAME = re.compile(r"\b(?:(?:laut|im|des|das|vom|am|zum)\s+)?STEK\b(?:[ -]2035)?-?", re.I)
 WHAT_IS_STEK = re.compile(r"^was (?:ist|bedeutet|heißt) (?:eigentlich )?(?:das |ein )?"
@@ -65,6 +75,15 @@ stem = lru_cache(maxsize=None)(snowballstemmer.stemmer("german").stemWord)
 
 def tokenize(text):
     return [stem(w) for w in re.findall(r"\w+", text.lower()) if len(w) > 2 and w not in STOPWORDS]
+
+
+def clean(text):
+    """Repair what the PDF export broke and put every comment on its own line."""
+    text = BROKEN_WORD.sub("", text.replace("\ufffd", "")).replace("\xad", "")  # \ufffd: characters the export couldn't read
+    text = CHART_NUMBERS.sub(" ", GLOSSARY_MARK.sub("", text))
+    comments = [" ".join(FOOTER.sub(" ", " ".join(c.split())).split()) for c in COMMENT_END.split(text)]
+    comments = [c for c in comments if c]
+    return "\n".join(f"• {c}" for c in comments) if len(comments) > 1 else "".join(comments)
 
 
 def without_plan_name(question):
@@ -136,7 +155,6 @@ class Retriever:
             chunk["source_url"] = chunk["source_url"] or document["source_url"]
             chunk["document_title"] = document["document_title"]
             chunk["publication_date"] = document["publication_date"]
-            chunk["text"] = chunk["text"].replace("\ufffd", "")  # characters the PDF extraction couldn't read
             if chunk["document_id"] == "website_html":  # the first line of a page is its heading
                 heading = chunk["text"].strip().split("\n")[0][:70].strip()
                 chunk["document_title"] = f"heidelberg.de: {web_titles.setdefault(chunk['origin'], heading)}"
@@ -147,6 +165,9 @@ class Retriever:
                        for t in topics["topics"]]
         self.level = np.array([c["authority_level"] for c in self.chunks])
         self.chart = np.array([is_chart(c["text"]) for c in self.chunks])
+        for chunk in self.chunks:
+            chunk["text"] = clean(chunk["text"])
+        self.chart |= [not c["text"] for c in self.chunks]
         self.replaced = np.array([c["document_id"] in REPLACED for c in self.chunks])
         self.bm25 = BM25Okapi([tokenize(c["text"]) for c in self.chunks])
         self.vocabulary = set(self.bm25.idf)
@@ -209,4 +230,5 @@ class Retriever:
             results.append({**chunk, "score": float(similarity[i])})
             if len(results) == k:
                 break
-        return results
+        # models rely most on what they read first, so the adopted strategy comes first
+        return results if citizens else sorted(results, key=lambda c: c["authority_level"])

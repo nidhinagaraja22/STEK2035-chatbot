@@ -29,6 +29,8 @@ TERMS = {
     r"\bdes Umweltverbund(?:e?s)?\b": "von walking, cycling and public transport",
     r"\b(?:(?:der|dem|den) )?Umweltverbund\b": "walking, cycling and public transport",
     r"\bÖPNV\b": "public transport",
+    r"\bdes ruhenden Verkehrs\b": "von parked cars",
+    r"\bAufenthaltsqualität\b": "appeal as a place to spend time",
     r"\bMIV\b": "car traffic",
 }
 # The answer is always written and checked in German first, because the sources are German.

@@ -19,7 +19,7 @@ def vocabulary():
 
 def test_supported_sentence_stays_and_gets_its_source(vocabulary):
     assert check("Lücken im Radwegenetz werden geschlossen.", CHUNKS, vocabulary) == \
-        ("Lücken im Radwegenetz werden geschlossen [2].", 0)
+        ("Lücken im Radwegenetz werden geschlossen [2].", [])
 
 
 def test_wrong_source_number_is_corrected(vocabulary):
@@ -35,17 +35,18 @@ def test_wrong_source_number_is_corrected(vocabulary):
     "Sozialer Konflikt mit Bewohnern muss mit flexiblen Arbeitszeiten gelöst werden (§2 STEK 2035).",
 ])
 def test_invented_sentences_are_removed(sentence, vocabulary):
-    assert check(sentence, CHUNKS, vocabulary) == ("", 1)
+    text, removed = check(sentence, CHUNKS, vocabulary)
+    assert text == "" and len(removed) == 1
 
 
 def test_saying_that_nothing_was_found_is_allowed(vocabulary):
     text = "Die Auszüge enthalten keine Angaben zum Gehalt des Oberbürgermeisters."
-    assert check(text, CHUNKS, vocabulary) == (text, 0)
+    assert check(text, CHUNKS, vocabulary) == (text, [])
 
 
 def test_compounds_and_new_word_forms_are_not_invented(vocabulary):
     text, removed = check("Die Stadt kauft Bauland, damit bezahlbarer Wohnraum entsteht.", CHUNKS, vocabulary)
-    assert removed == 0
+    assert not removed
     assert tokenize(text)
 
 
@@ -61,7 +62,7 @@ COMMENTS = [{"document_title": "Online-Beteiligung 2024", "text":
     ("Räume für Musik sind in den Stadtteilen nicht vorhanden.", 0),
 ])
 def test_added_negation_is_removed(sentence, removed, vocabulary):
-    assert check(sentence, COMMENTS, vocabulary)[1] == removed
+    assert len(check(sentence, COMMENTS, vocabulary)[1]) == removed
 
 
 @pytest.mark.parametrize("sentence, removed", [
@@ -69,13 +70,13 @@ def test_added_negation_is_removed(sentence, removed, vocabulary):
     ("Es gibt ein Wohnraumdefizit für 37.050 Menschen.", 1),
 ])
 def test_wrong_numbers_are_removed(sentence, removed, vocabulary):
-    assert check(sentence, COMMENTS, vocabulary)[1] == removed
+    assert len(check(sentence, COMMENTS, vocabulary)[1]) == removed
 
 
 def test_numbers_from_lists_and_from_the_question_are_fine(vocabulary):
     text = "1. Es gibt ein Wohnraumdefizit für 30.750 Menschen.\n2. Bis 2035 fehlen Räume für Musik in den Stadtteilen."
-    assert check(text, COMMENTS, vocabulary)[1] == 1
-    assert check(text, COMMENTS, vocabulary, "Was fehlt bis 2035?")[1] == 0
+    assert len(check(text, COMMENTS, vocabulary)[1]) == 1
+    assert check(text, COMMENTS, vocabulary, "Was fehlt bis 2035?")[1] == []
 
 
 @pytest.mark.parametrize("before, after", [
@@ -92,3 +93,17 @@ def test_a_few_comments_are_not_many():
     reply = "Viele Menschen wünschen sich weniger Autos [1]."
     assert some_not_many(reply, [{"text": "OB weniger Autos OB"}]) == "Einige Menschen wünschen sich weniger Autos [1]."
     assert some_not_many(reply, [{"text": "Viele Teilnehmende wünschen sich weniger Autos."}]) == reply
+
+
+def test_same_number_with_another_unit_is_wrong(vocabulary):
+    source = [{"document_title": "Bericht", "text": "Kulturausgaben: Zielwert 2035 über 300 Mitgliedschaften je 1.000 Einwohner"}]
+    assert check("Die Kulturausgaben sollen 2035 über 300 Euro je Einwohner liegen [1].", source, vocabulary)[0] == ""
+    assert check("Zielwert 2035 sind über 300 Mitgliedschaften je 1000 Einwohner [1].", source, vocabulary)[1] == []
+
+
+def test_invented_purpose_is_cut_off(vocabulary):
+    source = [{"document_title": "Freie Gehwege", "text": "Stadt plant Verbesserung des Rad- und Schulwegs in der Altstadt"}]
+    text, removed = check("Die Stadt plant einen besseren Schulweg in der Altstadt, um den Autoverkehr zu reduzieren [1].",
+                          source, vocabulary)
+    assert text == "Die Stadt plant einen besseren Schulweg in der Altstadt [1]."
+    assert removed == ["um den Autoverkehr zu reduzieren"]

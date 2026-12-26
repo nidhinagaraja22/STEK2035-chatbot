@@ -11,6 +11,7 @@ from backend.retrieval import tokenize
 # With 0.5, 82 % of the sentences of a good model (qwen2.5:32b) pass, but only
 # 2 % when they are compared with the sources of a different question.
 MIN_SHARE = 0.5
+MIN_REASON = 0.3  # "..., um den Verkehr zu reduzieren": models like to invent a purpose
 
 SENTENCE_END = re.compile(r"(?<!\b\w\.)(?<!\d\.)(?<=[.!?\]])\s+(?=[A-ZÄÖÜ„])")
 SOURCE_NUMBER = re.compile(r"\s*\[(\d+(?:\s*,\s*\d+)*)\]")
@@ -20,10 +21,11 @@ NOT_FOUND = re.compile(r"\b(?:kein|nicht)\w*\b.*\b(?:Information|Angabe|Aussage|
 
 NEGATION = re.compile(r"\b(?:nicht(?! nur)|nichts|nie|niemals|kein\w*|weder|ohne)\b", re.I)
 LACK = re.compile(r"\b(?:fehl\w+|mangel\w*)\b", re.I)
-# sentences, list items, and "OB", which ends each comment in the online participation report
-PASSAGE = re.compile(r"(?<=[.!?])\s+|\s+(?=[-–•]\s)|\s+OB\s+")
+PASSAGE = re.compile(r"(?<=[.!?])\s+|\s+(?=[-–•]\s)")  # sentences, list items and single comments
+PURPOSE = re.compile(r",\s(?:um|damit|was|wodurch|sodass)\s[^,]+?(?=[.!?]?$)")
 
-NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+NUMBER = re.compile(r"(\d+(?:[.,]\d+)*)(?:\s*(%|Prozent\b|€|Euro\b))?")
+UNIT = {"Prozent": "%", "€": "Euro"}
 PLANNED_FOR = re.compile(r"\b(?:[Ff]ür|[Bb]is|Ende|Jahr) (20\d\d)\b")
 PAST_TENSE = {"plant": "plante", "planen": "planten", "soll": "sollte", "sollen": "sollten"}
 MANY = re.compile(r"(?<![Ww]ie )\b([Vv])iele([nr]?)\b(?= (?:Menschen|Leute|Personen|Bürger|Teilnehm|Befragte|"
@@ -32,7 +34,13 @@ LIST_NUMBER = re.compile(r"^\s*\d+\.\s+")
 
 
 def numbers(text):
-    return {n.replace(".", "") for n in NUMBER.findall(text)}  # 1.000 and 1000 are the same
+    """1.000 and 1000 are the same, 300 Euro and 300 members are not."""
+    return {(number.replace(".", ""), UNIT.get(unit, unit)) for number, unit in NUMBER.findall(text)}
+
+
+def wrong_numbers(text, known):
+    values = {number for number, _ in known}
+    return any((number, unit) not in known if unit else number not in values for number, unit in numbers(text))
 
 
 def share(words, source):
@@ -88,11 +96,11 @@ def some_not_many(reply, chunks):
 
 
 def check(reply, chunks, vocabulary, question=""):
-    """Return the answer without unsupported sentences and how many were removed."""
+    """Return the answer without unsupported statements, and a list of what was removed."""
     sources = [set(tokenize(f"{c['document_title']} {c['text']}")) for c in chunks]
     paragraphs = " ".join(f"{c['document_title']} {c['text']}" for c in chunks)
     known_numbers = numbers(f"{paragraphs} {question}")
-    lines, removed = [], 0
+    lines, removed = [], []
     for line in reply.replace("**", "").split("\n"):
         if "§" not in paragraphs:
             line = FAKE_PARAGRAPH.sub("", line)
@@ -105,9 +113,16 @@ def check(reply, chunks, vocabulary, question=""):
                 kept.append(text)
                 continue
             shares = [share(words, source) for source in sources]
+            purpose = PURPOSE.search(text)
+            reason = set(tokenize(purpose[0])) if purpose else None
+            if reason and max(shares) >= MIN_SHARE and share(reason, sources[shares.index(max(shares))]) < MIN_REASON:
+                removed.append(purpose[0].strip(", "))
+                text = text.replace(purpose[0], "")
+                words = set(tokenize(text))
+                shares = [share(words, source) for source in sources]
             if (max(shares) < MIN_SHARE or invented_nouns(text, sources, vocabulary)
-                    or numbers(text) - known_numbers or adds_negation(text, words, chunks)):
-                removed += 1
+                    or wrong_numbers(text, known_numbers) or adds_negation(text, words, chunks)):
+                removed.append(sentence)
                 continue
             named = [int(n) for group in SOURCE_NUMBER.findall(sentence) for n in group.split(",")]
             right = [n for n in named if 0 < n <= len(shares) and shares[n - 1] >= MIN_SHARE]

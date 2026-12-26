@@ -150,7 +150,7 @@ const TEXT = {
     noModel: "Das Sprachmodell antwortet nicht. Läuft Ollama?",
     failed: "Die Frage konnte nicht verarbeitet werden.",
     offline: "Der Server ist nicht erreichbar.",
-    removed: n => `${n === 1 ? "Ein Satz wurde" : `${n} Sätze wurden`} gestrichen, weil die Quellen das nicht hergeben.`,
+    removed: n => `${n === 1 ? "Eine Aussage wurde" : `${n} Aussagen wurden`} gestrichen, weil die Quellen das nicht hergeben.`,
     count: n => `${n} Dokumente und Quellen`,
     newest: (title, day) => `, zuletzt dazugekommen: ${title} (${day})`,
   },
@@ -175,7 +175,7 @@ const TEXT = {
     noModel: "The language model does not respond. Is Ollama running?",
     failed: "The question could not be processed.",
     offline: "The server cannot be reached.",
-    removed: n => `${n === 1 ? "One sentence was" : `${n} sentences were`} deleted because the sources do not support it.`,
+    removed: n => `${n === 1 ? "One statement was" : `${n} statements were`} deleted because the sources do not support ${n === 1 ? "it" : "them"}.`,
     count: n => `${n} documents and sources`,
     newest: (title, day) => `, latest addition: ${title} (${day})`,
   },
@@ -222,7 +222,7 @@ function writeSources(list, side, sources) {
     const details = element("details", "");
     const summary = element("summary", `[${i + 1}] ${source.title}${source.page ? text.page(source.page) : ""} `);
     summary.append(element("span", `(${text.levels[source.authority_level]}, ${source.published.slice(0, 4) || text.noDate})`));
-    details.append(summary, element("blockquote", source.text.replace(/\s*\n\s*/g, " ").trim(), {lang: "de"}));
+    details.append(summary, element("blockquote", source.text, {lang: "de"}));
     if (source.url) {
       const line = element("p", "");
       line.append(element("a", source.page ? text.openPage(source.page) : text.openSource,
@@ -258,7 +258,7 @@ form.onsubmit = async event => {
     }
     for (const [side, key] of [["city", "official"], ["people", "citizens"]]) {
       writeReply(document.querySelector(`.${side} .reply`), side, data[key]);
-      document.querySelector(`.${side} .removed`).textContent = data[key].removed ? text.removed(data[key].removed) : "";
+      document.querySelector(`.${side} .removed`).textContent = data[key].removed.length ? text.removed(data[key].removed.length) : "";
       const original = document.querySelector(`.${side} .original`);
       original.hidden = !data[key].original;
       original.open = false;

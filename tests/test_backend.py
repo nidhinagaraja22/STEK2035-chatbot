@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import rag_server
-from backend.retrieval import Retriever, asks_for_opinions, for_the_city, is_vague, without_plan_name
+from backend.retrieval import Retriever, asks_for_opinions, clean, for_the_city, is_vague, without_plan_name
 
 
 @pytest.fixture(scope="module")
@@ -169,3 +169,18 @@ def test_page_works_behind_a_proxy(client):
     """On the Data Lab the page is at /user/<name>/proxy/8000/, so links must not start with a slash."""
     for path in ("/", "/verwalten"):
         assert not re.search(r"""(?:fetch\(|url\()["'`]?/""", client.get(path).text)
+
+
+def test_pdf_leftovers_are_cleaned():
+    assert clean("Zielwert über 300 Mit\xad gliedschaften, Straßen -\nbahn, Umweltverbund G.") == \
+        "Zielwert über 300 Mitgliedschaften, Straßenbahn, Umweltverbund."
+    assert clean("Rad-\nund Fußwege") == "Rad- und Fußwege"
+    assert clean("Kulturausgaben 0 50 100 150 200 2019 2020 je Einwohner") == "Kulturausgaben je Einwohner"
+    assert clean("mehr Bäume \nOB \nWeniger Autos \nOB") == "• mehr Bäume\n• Weniger Autos"
+
+
+def test_strategy_comes_first_and_old_brochures_are_out(retriever):
+    results = retriever.search("Wie soll bezahlbarer Wohnraum entstehen?")
+    levels = [r["authority_level"] for r in results]
+    assert levels == sorted(levels)
+    assert not any("Neubürger" in r["document_title"] for r in results)

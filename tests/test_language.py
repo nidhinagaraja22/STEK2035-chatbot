@@ -68,7 +68,7 @@ def test_only_the_checked_answer_is_translated(ask):
 
     model = Inventing()
     answer = ask("How will cycling be expanded?", "en", model)
-    assert answer["removed"] == 1
+    assert answer["removed"] == ["Der Bürgermeister verschenkt Pizza an Touristen."]
     assert "Pizza" not in model.prompts[-1]
     assert model.prompts[-1] == rewrite_prompt(answer["original"], "en")
 
