@@ -1,0 +1,64 @@
+"""The bad sentences are real answers of qwen2.5:3b and gemma3:4b."""
+import pytest
+
+from backend.check import check
+from backend.retrieval import Retriever, tokenize
+
+CHUNKS = [
+    {"document_title": "Stadtentwicklungskonzept 2035", "text":
+        "Die Stadt baut einen Bodenfonds auf, um Bauland zu kaufen und bezahlbaren Wohnraum zu schaffen. "
+        "Leerstand soll verringert werden."},
+    {"document_title": "Statusbericht", "text": "Das Radwegenetz wird ausgebaut und Lücken werden geschlossen."},
+]
+
+
+@pytest.fixture(scope="module")
+def vocabulary():
+    return Retriever(None).vocabulary
+
+
+def test_supported_sentence_stays_and_gets_its_source(vocabulary):
+    assert check("Lücken im Radwegenetz werden geschlossen.", CHUNKS, vocabulary) == \
+        ("Lücken im Radwegenetz werden geschlossen [2].", 0)
+
+
+def test_wrong_source_number_is_corrected(vocabulary):
+    text, _ = check("Lücken im Radwegenetz werden geschlossen [1]. Die Stadt baut einen Bodenfonds auf [7].", CHUNKS, vocabulary)
+    assert text == "Lücken im Radwegenetz werden geschlossen [2]. Die Stadt baut einen Bodenfonds auf [1]."
+
+
+@pytest.mark.parametrize("sentence", [
+    "Ein System der Quoten auf Phönixe sollten auch so bezeichnet werden.",
+    "Die Stadt will bezahlbaren Wohnraum schaffen und den Baukrambs finanzieren.",
+    "Der Baukrambs wird gebaut.",
+    "Die Stadt baut kommunale Bodenschätze auf, um Bauland zu kaufen.",
+    "Sozialer Konflikt mit Bewohnern muss mit flexiblen Arbeitszeiten gelöst werden (§2 STEK 2035).",
+])
+def test_invented_sentences_are_removed(sentence, vocabulary):
+    assert check(sentence, CHUNKS, vocabulary) == ("", 1)
+
+
+def test_saying_that_nothing_was_found_is_allowed(vocabulary):
+    text = "Die Auszüge enthalten keine Angaben zum Gehalt des Oberbürgermeisters."
+    assert check(text, CHUNKS, vocabulary) == (text, 0)
+
+
+def test_compounds_and_new_word_forms_are_not_invented(vocabulary):
+    text, removed = check("Die Stadt kauft Bauland, damit bezahlbarer Wohnraum entsteht.", CHUNKS, vocabulary)
+    assert removed == 0
+    assert tokenize(text)
+
+
+COMMENTS = [{"document_title": "Online-Beteiligung 2024", "text":
+    "- Fazit dieser Planung: Wohnraumdefizit für 30.750 Menschen. - Somit entsteht der Eindruck die Wohnraumknappheit "
+    "ist von den Stadtplanern so gewollt. OB Keine Reihenhäuser in der Bahnstadt. OB In den Stadtteilen fehlen Räume für Musik."}]
+
+
+@pytest.mark.parametrize("sentence, removed", [
+    ("Der Eindruck einer Wohnraumknappheit durch die Stadtplaner wird nicht geteilt.", 1),
+    ("Es entsteht der Eindruck, dass die Wohnraumknappheit von den Stadtplanern gewollt ist.", 0),
+    ("Einige wünschen sich keine Reihenhäuser in der Bahnstadt.", 0),
+    ("Räume für Musik sind in den Stadtteilen nicht vorhanden.", 0),
+])
+def test_added_negation_is_removed(sentence, removed, vocabulary):
+    assert check(sentence, COMMENTS, vocabulary)[1] == removed

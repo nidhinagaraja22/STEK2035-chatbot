@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#13212b">
+<title>Dokumente verwalten: STEK 2035</title>
+<style>
+:root {
+  color-scheme: dark;
+  --night: #13212b;
+  --field: #1c2e3a;
+  --ink: #e4ecf0;
+  --muted: #a0b2bc;
+  --line: #2f4350;
+  --neckar: #82bfe6;
+  --wiese: #a5cf88;
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 860px; padding: 40px 24px 64px; font: 17px/1.5 "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: var(--ink); background: var(--night); }
+h1 { font-size: 30px; line-height: 1.2; font-weight: 600; margin: 0 0 8px; }
+h2 { font-size: 21px; margin: 44px 0 8px; }
+p { max-width: 62ch; margin: 0 0 20px; color: var(--muted); }
+form { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 20px; }
+label, legend { font-size: 15px; padding: 0; }
+label > input:not([type=radio]) { display: block; width: 100%; margin-top: 4px; }
+.wide { grid-column: 1 / -1; }
+input:not([type=radio]), button { font: inherit; padding: 9px 12px; border: 1px solid #5f7887; border-radius: 3px; background: var(--field); color: inherit; }
+::placeholder { color: var(--muted); opacity: 1; }
+fieldset { border: 0; margin: 0; padding: 0; }
+fieldset label { display: block; font-size: 17px; margin-top: 4px; }
+button { cursor: pointer; }
+button[type=submit] { background: var(--neckar); color: var(--night); border-color: var(--neckar); font-weight: 600; justify-self: start; padding: 11px 18px; }
+button[disabled] { opacity: .55; cursor: wait; }
+:focus-visible { outline: 3px solid #8fc1e0; outline-offset: 2px; }
+#status { min-height: 1.5em; margin: 16px 0 0; color: var(--ink); }
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; border-top: 1px solid var(--line); padding: 10px 0; }
+li small { display: block; font-size: 15px; color: var(--muted); }
+.official { color: var(--neckar); }
+.citizens { color: var(--wiese); }
+li button { font-size: 15px; padding: 4px 10px; }
+@media (max-width: 640px) { form { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<h1>Dokumente verwalten</h1>
+<p>Ein neues PDF ist nach dem Hochladen sofort in den Antworten. Wichtig ist die Frage, wer darin spricht: Davon hängt ab, auf welcher Seite des Vergleichs es erscheint.</p>
+
+<form id="form">
+  <label class="wide">PDF <input type="file" name="file" accept="application/pdf" required></label>
+  <label class="wide">Titel <input name="title" minlength="3" maxlength="200" required></label>
+  <fieldset class="wide">
+    <legend>Wer spricht in diesem Dokument?</legend>
+    <label><input type="radio" name="side" value="official" required> Die Stadt: Strategie, Bericht, Beschluss</label>
+    <label><input type="radio" name="side" value="citizens"> Bürgerinnen und Bürger: Workshop, Umfrage, Veranstaltung</label>
+  </fieldset>
+  <label>Jahr oder Datum <input name="published" placeholder="2026 oder 2026-03-14" pattern="\d{4}(-\d{2}){0,2}"></label>
+  <label>Link zum Original <input type="url" name="url" placeholder="https://www.heidelberg.de/…"></label>
+  <label>Passwort <input type="password" id="token" autocomplete="current-password" required></label>
+  <button type="submit" class="wide">Hochladen</button>
+</form>
+<p id="status" role="status"></p>
+
+<h2>Enthaltene Dokumente</h2>
+<ul id="list"></ul>
+
+<script>
+const form = document.getElementById("form");
+const token = document.getElementById("token");
+const statusLine = document.getElementById("status");
+
+function element(tag, text, className = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = className;
+  return node;
+}
+
+async function errorText(response) {
+  const {detail} = await response.json();
+  return typeof detail === "string" ? detail : "Bitte die Angaben prüfen.";
+}
+
+async function showDocuments() {
+  const documents = await (await fetch("/documents")).json();
+  document.getElementById("list").replaceChildren(...documents.map(doc => {
+    const item = element("li", "");
+    const text = element("div", doc.title);
+    const info = element("small", "");
+    info.append(element("span", doc.side === "official" ? "Stadt" : "Bürgerbeteiligung", doc.side),
+                `, ${doc.published || "ohne Datum"}, ${doc.chunks} Abschnitte` + (doc.added ? `, hinzugefügt am ${new Date(doc.added).toLocaleDateString("de-DE")}` : ""));
+    text.append(info);
+    item.append(text);
+    if (doc.added) {
+      const button = element("button", "Löschen");
+      button.onclick = () => removeDocument(doc);
+      item.append(button);
+    }
+    return item;
+  }));
+}
+
+async function removeDocument(doc) {
+  if (!token.value) { statusLine.textContent = "Zum Löschen bitte erst das Passwort eingeben."; token.focus(); return; }
+  if (!confirm(`„${doc.title}“ löschen?`)) return;
+  const response = await fetch(`/documents/${doc.id}`, {method: "DELETE", headers: {"X-Admin-Token": token.value}});
+  statusLine.textContent = response.ok ? `„${doc.title}“ ist gelöscht.` : await errorText(response);
+  showDocuments();
+}
+
+form.onsubmit = async event => {
+  event.preventDefault();
+  const button = form.querySelector("[type=submit]");
+  button.disabled = true;
+  statusLine.textContent = "Das PDF wird gelesen, bei langen Dokumenten dauert das ein paar Minuten.";
+  try {
+    const response = await fetch("/documents", {method: "POST", headers: {"X-Admin-Token": token.value}, body: new FormData(form)});
+    if (response.ok) {
+      const doc = await response.json();
+      statusLine.textContent = `„${doc.title}“ ist jetzt enthalten (${doc.chunks} Abschnitte).`;
+      const password = token.value;
+      form.reset();
+      token.value = password;
+      showDocuments();
+    } else {
+      statusLine.textContent = await errorText(response);
+    }
+  } catch {
+    statusLine.textContent = "Der Server ist nicht erreichbar.";
+  } finally {
+    button.disabled = false;
+  }
+};
+
+showDocuments();
+</script>
+</body>
+</html>

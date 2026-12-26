@@ -1,0 +1,88 @@
+"""Checks an answer against its sources before anyone sees it.
+
+Works on words, so it finds invented terms, wrong source numbers, sentences from
+nowhere and an added "nicht". It doesn't understand the text, so other ways of
+twisting a statement still get through.
+"""
+import re
+
+from backend.retrieval import tokenize
+
+# With 0.5, 82 % of the sentences of a good model (qwen2.5:32b) pass, but only
+# 2 % when they are compared with the sources of a different question.
+MIN_SHARE = 0.5
+
+SENTENCE_END = re.compile(r"(?<!\b\w\.)(?<!\d\.)(?<=[.!?\]])\s+(?=[A-ZÄÖÜ„])")
+SOURCE_NUMBER = re.compile(r"\s*\[(\d+(?:\s*,\s*\d+)*)\]")
+FAKE_PARAGRAPH = re.compile(r"\s*\(§[^)]*\)")  # small models write "(§2 STEK 2035)" instead of [2]
+NOT_FOUND = re.compile(r"\b(?:kein|nicht)\w*\b.*\b(?:Information|Angabe|Aussage|genannt|enthalten|erwähnt|[Aa]ntwort|hervor)"
+                       r"|\b(?:enthalten|enthält|nennen|steht)\b.*\b(?:kein|nicht)", re.I)
+
+NEGATION = re.compile(r"\b(?:nicht(?! nur)|nichts|nie|niemals|kein\w*|weder|ohne)\b", re.I)
+LACK = re.compile(r"\b(?:fehl\w+|mangel\w*)\b", re.I)
+# sentences, list items, and "OB", which ends each comment in the online participation report
+PASSAGE = re.compile(r"(?<=[.!?])\s+|\s+(?=[-–•]\s)|\s+OB\s+")
+
+
+def share(words, source):
+    def found(word):
+        # "Radweg" also counts if the source says "Radwegenetz"
+        return word in source or len(word) > 5 and any(word in w or len(w) > 5 and w in word for w in source)
+    return sum(map(found, words)) / len(words)
+
+
+def invented_nouns(text, sources, vocabulary):
+    """Nouns that appear nowhere in the whole corpus, like "Baukramb".
+
+    Only nouns: a verb form can be missing by chance, and compounds are fine if
+    one part is known.
+    """
+    nouns = tokenize(" ".join(re.findall(r"(?<=\s)[A-ZÄÖÜ][a-zäöüß]\w+", text)))
+    known = set().union(*sources) | vocabulary | {"text", "auszug", "textauszug"}
+    return [noun for noun in nouns if noun not in known and not any(len(w) > 6 and w in noun for w in known)]
+
+
+def adds_negation(text, words, chunks):
+    """True if the answer says "nicht" and the closest passage doesn't.
+
+    gemma3:4b turned "es entsteht der Eindruck, das ist so gewollt" into "der
+    Eindruck wird nicht geteilt". The other direction, a "nicht" that got lost, is
+    not checked: it flagged 5 correct sentences and no wrong one in 60 answers.
+    """
+    if not NEGATION.search(text):
+        return False
+    passages = [p for c in chunks for p in PASSAGE.split(" ".join(c["text"].split())) if len(tokenize(p)) > 1]
+    closest = max(passages, key=lambda p: share(words, set(tokenize(p))), default="")
+    return not (NEGATION.search(closest) or LACK.search(closest))
+
+
+def check(reply, chunks, vocabulary):
+    """Return the answer without unsupported sentences and how many were removed."""
+    sources = [set(tokenize(f"{c['document_title']} {c['text']}")) for c in chunks]
+    paragraphs = " ".join(c["text"] for c in chunks)
+    lines, removed = [], 0
+    for line in reply.replace("**", "").split("\n"):
+        if "§" not in paragraphs:
+            line = FAKE_PARAGRAPH.sub("", line)
+        kept = []
+        for sentence in SENTENCE_END.split(line.strip()):
+            text = SOURCE_NUMBER.sub("", sentence).strip()
+            words = set(tokenize(text))
+            if not words or NOT_FOUND.search(text):
+                kept.append(text)
+                continue
+            shares = [share(words, source) for source in sources]
+            if (max(shares) < MIN_SHARE or invented_nouns(text, sources, vocabulary)
+                    or adds_negation(text, words, chunks)):
+                removed += 1
+                continue
+            named = [int(n) for group in SOURCE_NUMBER.findall(sentence) for n in group.split(",")]
+            right = [n for n in named if 0 < n <= len(shares) and shares[n - 1] >= MIN_SHARE]
+            number = "".join(f"[{n}]" for n in dict.fromkeys(right)) or f"[{shares.index(max(shares)) + 1}]"
+            kept.append(re.sub(r"([.!?:]?)$", rf" {number}\1", text, count=1))
+        lines.append(" ".join(kept))
+    # a bullet or an introduction with nothing after it says nothing
+    lines = [line for line in lines if re.search(r"\w", line)]
+    while lines and lines[-1].endswith(":"):
+        lines.pop()
+    return "\n".join(lines), removed

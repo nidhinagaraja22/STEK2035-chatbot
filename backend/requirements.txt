@@ -3,4 +3,7 @@ uvicorn[standard]
 sentence-transformers
 numpy
 requests
-pydantic
+rank-bm25
+snowballstemmer
+pymupdf
+python-multipart

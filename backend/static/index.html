@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#13212b">
+<title>STEK 2035: Stadt und Bürger im Vergleich</title>
+<style>
+:root {
+  color-scheme: dark;
+  --night: #13212b;
+  --field: #1c2e3a;
+  --ink: #e4ecf0;
+  --muted: #a0b2bc;
+  --line: #2f4350;
+  --neckar: #82bfe6;
+  --wiese: #a5cf88;
+  --sans: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --serif: Charter, "Bitstream Charter", "Sitka Text", Cambria, serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 17px/1.5 var(--sans); color: var(--ink); background: var(--night); }
+main, header { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+header { padding-top: 32px; }
+.top {
+  padding-bottom: clamp(170px, 19vw, 320px);
+  background:
+    linear-gradient(transparent 75%, var(--night)),
+    linear-gradient(100deg, rgb(19 33 43 / .8) 25%, rgb(19 33 43 / .1) 65%),
+    url(/hintergrund) 70% bottom / cover;
+}
+h1 { font-size: 34px; line-height: 1.15; font-weight: 600; margin: 0 0 8px; max-width: 18em; }
+header p { margin: 0 0 24px; color: #c3d0d7; max-width: 56ch; }
+
+form { display: flex; flex-wrap: wrap; gap: 8px; max-width: 640px; }
+input, button { font: inherit; padding: 11px 14px; border: 1px solid #5f7887; border-radius: 3px; background: var(--field); color: inherit; }
+::placeholder { color: var(--muted); opacity: 1; }
+input { flex: 1 1 300px; min-width: 0; }
+button[type=submit] { background: var(--neckar); color: var(--night); border-color: var(--neckar); font-weight: 600; cursor: pointer; }
+button[disabled] { opacity: .55; cursor: wait; }
+:focus-visible { outline: 3px solid #8fc1e0; outline-offset: 2px; }
+#languages { border: 0; padding: 0; margin: 0 0 20px; display: flex; gap: 20px; }
+#languages label { cursor: pointer; padding: 2px 0; border-bottom: 3px solid transparent; color: #c3d0d7; }
+#languages label:has(:checked) { color: var(--ink); border-color: var(--neckar); }
+#languages label:has(:focus-visible) { outline: 3px solid #8fc1e0; outline-offset: 2px; }
+#languages input { position: absolute; opacity: 0; flex: none; }
+#examples { margin: 14px 0 0; font-size: 15px; color: var(--muted); }
+#examples button { border: 0; padding: 0; background: none; color: var(--neckar); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; margin-right: 14px; text-align: left; }
+#status { min-height: 1.5em; margin: 12px 0 0; }
+
+#result { scroll-margin-top: 24px; display: grid; grid-template-columns: 1fr 72px 1fr; margin: 8px 0 64px; }
+#result[hidden] { display: none; }
+#river { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='360'%3E%3Cpath d='M36 0C36 45 14 45 14 90S36 135 36 180 58 225 58 270 36 315 36 360' fill='none' stroke='%233d7ea8' stroke-width='9'/%3E%3C/svg%3E") repeat-y center top; }
+h2 { font-size: 21px; margin: 0; }
+.city h2 { color: var(--neckar); }
+.people h2 { color: var(--wiese); }
+.note { margin: 2px 0 16px; font-size: 15px; color: var(--muted); }
+.reply { white-space: pre-line; max-width: 60ch; }
+.people .reply, .people blockquote { font-family: var(--serif); font-size: 18px; }
+.reply a { color: inherit; font-size: .8em; vertical-align: 2px; }
+.removed { margin: 12px 0 0; font-size: 15px; color: var(--muted); }
+.removed:empty { display: none; }
+.sources { list-style: none; margin: 24px 0 0; padding: 0; font-size: 15px; }
+.sources li { border-top: 1px solid var(--line); }
+summary { padding: 9px 0; cursor: pointer; }
+summary span { color: var(--muted); }
+blockquote { margin: 0 0 10px; padding-left: 14px; border-left: 3px solid var(--line); white-space: pre-line; }
+.people blockquote { font-size: 16px; }
+.sources p { margin: 0 0 12px; }
+.sources p a { color: var(--neckar); }
+footer { max-width: 1080px; margin: 0 auto; padding: 0 24px 40px; font-size: 15px; color: var(--muted); }
+
+@media (max-width: 760px) {
+  /* no room next to the text, so the picture goes below it */
+  .top {
+    padding-bottom: 270px;
+    background:
+      linear-gradient(var(--night) calc(100% - 290px), transparent calc(100% - 230px) 85%, var(--night)),
+      url(/hintergrund) 70% bottom / max(100%, 740px) auto;
+  }
+  h1 { font-size: 27px; }
+  #result { grid-template-columns: 1fr; }
+  #river { height: 9px; background: #3d7ea8; margin: 24px 0 32px; }
+}
+</style>
+</head>
+<body>
+<div class="top">
+<header>
+  <fieldset id="languages" aria-label="Sprache / Language">
+    <label><input type="radio" name="language" value="de" checked>Deutsch</label>
+    <label lang="en"><input type="radio" name="language" value="en">English</label>
+    <label><input type="radio" name="language" value="einfach">Einfache Sprache</label>
+  </fieldset>
+  <h1 data-text="title">Was plant Heidelberg, und was sagen die Leute dazu?</h1>
+  <p data-text="intro"></p>
+  <form id="form">
+    <input id="question" minlength="2" maxlength="500" required>
+    <button type="submit" data-text="ask">Vergleichen</button>
+  </form>
+  <p id="examples"></p>
+</header>
+</div>
+<main>
+  <p id="status" role="status"></p>
+  <div id="result" hidden>
+    <section class="city">
+      <h2 data-text="city"></h2>
+      <p class="note" data-text="cityNote"></p>
+      <div class="reply"></div>
+      <p class="removed"></p>
+      <ol class="sources"></ol>
+    </section>
+    <div id="river"></div>
+    <section class="people">
+      <h2 data-text="people"></h2>
+      <p class="note" data-text="peopleNote"></p>
+      <div class="reply"></div>
+      <p class="removed"></p>
+      <ol class="sources"></ol>
+    </section>
+  </div>
+</main>
+<footer id="latest"></footer>
+<script>
+const TEXT = {
+  de: {
+    title: "Was plant Heidelberg, und was sagen die Leute dazu?",
+    intro: "Eine Frage, zwei Antworten: eine aus den Dokumenten der Stadt zum Stadtentwicklungskonzept 2035, eine aus der Bürgerbeteiligung.",
+    label: "Ihre Frage",
+    placeholder: "Zum Beispiel: Wie soll sich der Radverkehr entwickeln?",
+    ask: "Vergleichen",
+    examples: ["Wie soll bezahlbarer Wohnraum entstehen?", "Was passiert mit dem Autoverkehr in der Altstadt?", "Wie wird die Stadt klimaneutral?"],
+    city: "Das plant die Stadt",
+    cityNote: "Strategie, Berichte und Webseiten der Stadt",
+    people: "Das sagen Bürgerinnen und Bürger",
+    peopleNote: "Meinungen aus Workshops und Online-Beteiligung, keine Beschlüsse",
+    levels: {1: "beschlossene Strategie", 2: "Information der Stadt", 3: "Hintergrundmaterial", 4: "Beteiligungsbericht", 5: "einzelne Meinung"},
+    page: n => `, S. ${n}`,
+    openPage: n => `PDF auf Seite ${n} öffnen`,
+    openSource: "Quelle öffnen",
+    noDate: "ohne Datum",
+    waiting: "Beide Antworten werden geschrieben, das kann eine Weile dauern.",
+    noModel: "Das Sprachmodell antwortet nicht. Läuft Ollama?",
+    failed: "Die Frage konnte nicht verarbeitet werden.",
+    offline: "Der Server ist nicht erreichbar.",
+    removed: n => `${n === 1 ? "Ein Satz wurde" : `${n} Sätze wurden`} gestrichen, weil die Quellen das nicht hergeben.`,
+    count: n => `${n} Dokumente und Quellen`,
+    newest: (title, day) => `, zuletzt dazugekommen: ${title} (${day})`,
+  },
+  en: {
+    title: "What is Heidelberg planning, and what do people say about it?",
+    intro: "One question, two answers: one from the city's documents on the urban development plan 2035, one from the public participation. The sources are in German.",
+    label: "Your question",
+    placeholder: "For example: What are the plans for cycling?",
+    ask: "Compare",
+    examples: ["How will affordable housing be created?", "What will happen to cars in the old town?", "How will the city become climate neutral?"],
+    city: "What the city is planning",
+    cityNote: "Strategy, reports and web pages of the city",
+    people: "What citizens say",
+    peopleNote: "Opinions from workshops and the online participation, not decisions",
+    levels: {1: "adopted strategy", 2: "city information", 3: "background material", 4: "participation report", 5: "single opinion"},
+    page: n => `, p. ${n}`,
+    openPage: n => `Open PDF on page ${n}`,
+    openSource: "Open source",
+    noDate: "no date",
+    waiting: "Both answers are being written, this can take a while.",
+    noModel: "The language model does not respond. Is Ollama running?",
+    failed: "The question could not be processed.",
+    offline: "The server cannot be reached.",
+    removed: n => `${n === 1 ? "One sentence was" : `${n} sentences were`} deleted because the sources do not support it.`,
+    count: n => `${n} documents and sources`,
+    newest: (title, day) => `, latest addition: ${title} (${day})`,
+  },
+};
+const form = document.getElementById("form");
+const question = document.getElementById("question");
+const statusLine = document.getElementById("status");
+const result = document.getElementById("result");
+let language = "de";
+let text = TEXT.de;
+let documents = [];
+let request = 0;
+
+function element(tag, content, attributes = {}) {
+  const node = document.createElement(tag);
+  node.textContent = content;
+  Object.assign(node, attributes);
+  return node;
+}
+
+function bringIntoView(node, block) {
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  node.scrollIntoView({block, behavior: still ? "auto" : "smooth"});
+}
+
+// turns [2] in the answer into a link that opens source 2
+function writeReply(box, side, answer) {
+  box.replaceChildren();
+  for (const part of answer.reply.split(/(\[\d+\])/)) {
+    const number = part.match(/^\[(\d+)\]$/)?.[1];
+    if (number && number <= answer.sources.length) {
+      const link = element("a", part, {href: `#${side}-${number}`});
+      link.onclick = () => { document.querySelector(link.hash + " details").open = true; };
+      box.append(link);
+    } else {
+      box.append(part);
+    }
+  }
+}
+
+function writeSources(list, side, sources) {
+  list.replaceChildren(...sources.map((source, i) => {
+    const item = element("li", "", {id: `${side}-${i + 1}`});
+    const details = element("details", "");
+    const summary = element("summary", `[${i + 1}] ${source.title}${source.page ? text.page(source.page) : ""} `);
+    summary.append(element("span", `(${text.levels[source.authority_level]}, ${source.published.slice(0, 4) || text.noDate})`));
+    details.append(summary, element("blockquote", source.text.replace(/\s*\n\s*/g, " ").trim(), {lang: "de"}));
+    if (source.url) {
+      const line = element("p", "");
+      line.append(element("a", source.page ? text.openPage(source.page) : text.openSource,
+                          {href: source.url, target: "_blank", rel: "noopener"}));
+      details.append(line);
+    }
+    item.append(details);
+    return item;
+  }));
+}
+
+form.onsubmit = async event => {
+  event.preventDefault();
+  const button = form.querySelector("[type=submit]");
+  const current = ++request;
+  button.disabled = true;
+  result.hidden = true;
+  statusLine.textContent = text.waiting;
+  bringIntoView(statusLine, "nearest");
+  try {
+    const response = await fetch("/compare", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({message: question.value, language}),
+    });
+    const data = await response.json();
+    if (current !== request) return;  // language was changed in the meantime
+    if (!response.ok) {
+      statusLine.textContent = response.status === 503
+        ? text.noModel
+        : typeof data.detail === "string" ? data.detail : text.failed;
+      return;
+    }
+    for (const [side, key] of [["city", "official"], ["people", "citizens"]]) {
+      writeReply(document.querySelector(`.${side} .reply`), side, data[key]);
+      document.querySelector(`.${side} .removed`).textContent = data[key].removed ? text.removed(data[key].removed) : "";
+      writeSources(document.querySelector(`.${side} .sources`), side, data[key].sources);
+    }
+    statusLine.textContent = "";
+    result.hidden = false;
+    bringIntoView(result, "start");
+  } catch {
+    if (current === request) statusLine.textContent = text.offline;
+  } finally {
+    if (current === request) button.disabled = false;
+  }
+};
+
+document.getElementById("examples").onclick = event => {
+  if (event.target.tagName !== "BUTTON") return;
+  question.value = event.target.textContent;
+  form.requestSubmit();
+};
+
+function showLatest() {
+  const newest = documents[0];
+  document.getElementById("latest").textContent = documents.length ? text.count(documents.length) +
+    (newest.added ? text.newest(newest.title, new Date(newest.added).toLocaleDateString(document.documentElement.lang)) : "") : "";
+}
+
+function setLanguage(value) {
+  language = value;
+  text = TEXT[language] ?? TEXT.de;  // Einfache Sprache uses the German page
+  document.documentElement.lang = language === "en" ? "en" : "de";
+  document.title = `STEK 2035: ${text.title}`;
+  for (const node of document.querySelectorAll("[data-text]")) node.textContent = text[node.dataset.text];
+  question.placeholder = text.placeholder;
+  question.ariaLabel = text.label;
+  document.getElementById("examples").replaceChildren(...text.examples.map(e => element("button", e, {type: "button"})));
+  statusLine.textContent = "";
+  showLatest();
+}
+
+document.getElementById("languages").onchange = event => {
+  const askAgain = !result.hidden || form.querySelector("[type=submit]").disabled;
+  setLanguage(event.target.value);
+  if (askAgain) form.requestSubmit();
+};
+
+fetch("/documents").then(response => response.json()).then(list => { documents = list; showLatest(); }).catch(() => {});
+
+// links like /?lang=en&frage=cycling start directly with the answer
+const parameters = new URLSearchParams(location.search);
+const chosen = document.querySelector(`#languages [value="${CSS.escape(parameters.get("lang") ?? "de")}"]`);
+if (chosen) chosen.checked = true;
+setLanguage(chosen?.value ?? "de");
+if (parameters.get("frage")) {
+  question.value = parameters.get("frage");
+  form.requestSubmit();
+}
+</script>
+</body>
+</html>

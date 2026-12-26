@@ -1,82 +1,99 @@
+"""STEK 2035 backend. Run from the repo root:
+
+    uvicorn backend.rag_server:app --port 8000
+
+Needs Ollama running. The model can be changed with OLLAMA_MODEL=mistral.
+New documents can be added while it runs if STEK_ADMIN_TOKEN is set.
 """
-STEK 2035 RAG Backend
-----------------------
-Loads the pre-built vector store (chunks.jsonl + embeddings.npy),
-retrieves the most relevant chunks for a user question, and asks a
-local Ollama model to answer using that context.
-
-Run:
-    uvicorn rag_server:app --reload --port 8000
-
-Requires Ollama running locally with a model pulled, e.g.:
-    ollama pull llama3.1
-    ollama serve   (usually already running as a background service)
-"""
-
-import json
+import os
+import re
+import secrets
+from functools import lru_cache
 from pathlib import Path
+from threading import Lock
+from typing import Annotated, Literal
 
-import numpy as np
 import requests
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from sentence_transformers import SentenceTransformer
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
-# ---------------------------------------------------------------------------
-# Config — adjust these paths / values as needed
-# ---------------------------------------------------------------------------
-VECTOR_STORE_DIR = Path("vector_store")
-CORPUS_DIR = Path("corpus/corpus_v2")                     # Corpus 2: deduped + metadata + authority
-CHUNKS_PATH = CORPUS_DIR / "corpus_v2_chunks.jsonl"
-EMB_PATH = CORPUS_DIR / "embeddings_v2_e5base.npy"
-META_PATH = CORPUS_DIR / "meta_v2.json"
-LDA_TOPICS_PATH = VECTOR_STORE_DIR / "lda_topics.json"    # topic labels (k=8 ids still valid for Corpus 2)
+from backend import documents, language
+from backend.check import check
+from backend.retrieval import Retriever, asks_for_opinions, is_vague
 
-TOP_K = 5
-OLLAMA_URL = "http://localhost:11434/api/generate"
-OLLAMA_MODEL = "qwen2.5:32b"  # change to whatever model you've pulled, e.g. "mistral", "qwen2.5","sadad"
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:32b")
+EMBEDDING_MODEL = "intfloat/multilingual-e5-base"
+MAX_UPLOAD = 60 * 1024 * 1024
+STATIC = Path(__file__).parent / "static"
 
-# ---------------------------------------------------------------------------
-# Load vector store once at startup
-# ---------------------------------------------------------------------------
-print("Loading vector store...")
-meta = json.loads(META_PATH.read_text(encoding="utf-8"))
-EMB_MODEL_NAME = meta["model"]  # "intfloat/multilingual-e5-base"
+OFFICIAL_PROMPT = """Auszüge aus Dokumenten der Stadt Heidelberg:
 
-chunks = [json.loads(line) for line in CHUNKS_PATH.read_text(encoding="utf-8").splitlines()]
-embeddings = np.load(EMB_PATH)  # shape (N, 768), L2-normalized
+{context}
 
-print(f"Loaded {len(chunks)} chunks, embeddings shape {embeddings.shape}")
+Beantworte die Frage nur mit diesen Auszügen.
+Regeln:
+- Drei bis fünf kurze, vollständige Sätze. Keine Überschrift, keine Liste.
+- Bleib nah am Wortlaut der Auszüge und erfinde nichts dazu.
+- Ans Ende jedes Satzes kommt die Nummer des Auszugs in eckigen Klammern, zum Beispiel: Die Stadt baut neue Radwege [2].
+- Wenn sich Auszüge widersprechen, gilt das Stadtentwicklungskonzept 2035, danach der neuere Auszug.
+- Lass Auszüge weg, die nicht zur Frage passen. Wenn keiner passt, sag das in einem Satz.
 
-# LDA topics (see assign_lda_topics.py) — each chunk carries a "lda_topic" id.
-lda_topics = json.loads(LDA_TOPICS_PATH.read_text(encoding="utf-8"))
-topic_chunk_indices: dict[int, list[int]] = {t["id"]: [] for t in lda_topics}
-for i, c in enumerate(chunks):
-    topic_chunk_indices.setdefault(c.get("lda_topic", -1), []).append(i)
-print(f"Loaded {len(lda_topics)} LDA topics")
+Frage: {question}
+Antwort:"""
 
-print(f"Loading embedding model: {EMB_MODEL_NAME} (first run downloads ~1GB)...")
-embed_model = SentenceTransformer(EMB_MODEL_NAME)
-print("Ready.")
+CITIZEN_PROMPT = """Auszüge aus der Bürgerbeteiligung in Heidelberg:
 
-# ---------------------------------------------------------------------------
-# FastAPI app
-# ---------------------------------------------------------------------------
-app = FastAPI(title="STEK 2035 RAG Backend")
+{context}
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:3000"],  # Next.js dev server
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+Fasse zusammen, was Bürgerinnen und Bürger zu dieser Frage gesagt haben. Nutze nur diese Auszüge.
+Regeln:
+- Drei bis fünf kurze, vollständige Sätze. Keine Überschrift, keine Liste.
+- Es sind Meinungen und Wünsche, keine Beschlüsse. Schreib zum Beispiel: Einige wünschen sich mehr Radwege [2].
+- Bleib nah am Wortlaut der Auszüge und erfinde nichts dazu.
+- Ans Ende jedes Satzes kommt die Nummer des Auszugs in eckigen Klammern.
+- Wenn sich Aussagen widersprechen, nenne beide Seiten.
+- Dreh keine Aussage um. Kritik bleibt Kritik.
+- Lass Auszüge weg, die nicht zur Frage passen. Wenn keiner passt, sag das in einem Satz.
+
+Frage: {question}
+Zusammenfassung:"""
 
 
-class ChatRequest(BaseModel):
-    message: str
-    top_k: int | None = None
-    topic: int | None = None  # restrict retrieval to this LDA topic id, if set
+class Question(BaseModel):
+    message: str = Field(min_length=2, max_length=500)
+    language: Literal["de", "einfach", "en"] = "de"
+
+
+class ChatRequest(Question):
+    top_k: int | None = Field(default=None, ge=1, le=10)
+    topic: int | None = None
+
+
+class Source(BaseModel):
+    origin: str
+    chunk_id: int
+    title: str
+    published: str
+    page: int | None
+    url: str
+    authority_level: int
+    score: float
+    text: str
+
+
+class Answer(BaseModel):
+    reply: str
+    removed: int = 0  # sentences the sources didn't support
+    sources: list[Source]
+    side: Literal["official", "citizens"]
+
+
+class Comparison(BaseModel):
+    official: Answer
+    citizens: Answer
 
 
 class Topic(BaseModel):
@@ -86,91 +103,183 @@ class Topic(BaseModel):
     chunk_count: int
 
 
-class Source(BaseModel):
-    origin: str
-    chunk_id: int
-    text: str
-    score: float
+class Document(BaseModel):
+    id: str
+    title: str
+    side: Literal["official", "citizens"]
+    published: str
+    url: str
+    chunks: int
+    added: str | None  # only for documents that were added later
 
 
-class ChatResponse(BaseModel):
-    reply: str
-    sources: list[Source]
+@lru_cache(maxsize=1)
+def get_embedder():
+    from sentence_transformers import SentenceTransformer  # slow import, not needed in the tests
+    model = SentenceTransformer(EMBEDDING_MODEL)
+    return lambda text: model.encode(text, normalize_embeddings=True)
 
 
-def retrieve(query: str, k: int, topic: int | None = None) -> list[dict]:
-    """Embed the query and return the top-k most similar chunks.
-
-    If `topic` is given, only chunks whose dominant LDA topic matches are
-    considered.
-    """
-    query_vec = embed_model.encode(f"query: {query}", normalize_embeddings=True).astype("float32")
-    candidate_idx = np.array(topic_chunk_indices.get(topic, [])) if topic is not None else np.arange(len(chunks))
-    # embeddings are L2-normalized -> cosine similarity is a plain dot product
-    scores = embeddings[candidate_idx] @ query_vec
-    ranked = np.argsort(-scores)[:k]
-    results = []
-    for r in ranked:
-        i = int(candidate_idx[r])
-        c = chunks[i]
-        results.append({
-            "origin": c.get("origin", "unknown"),
-            "chunk_id": c.get("chunk_id", -1),
-            "text": c.get("text", ""),
-            "score": float(scores[r]),
-        })
-    return results
+@lru_cache(maxsize=1)
+def get_retriever():
+    return Retriever(get_embedder(), added=documents.ADDED)
 
 
-def build_prompt(question: str, contexts: list[dict]) -> str:
-    context_block = "\n\n".join(
-        f"[Quelle: {c['origin']}]\n{c['text']}" for c in contexts
-    )
-    return f"""Du bist ein hilfreicher Assistent für das Stadtentwicklungskonzept Heidelberg 2035 (STEK 2035).
-Beantworte die folgende Frage NUR auf Basis der bereitgestellten Kontextauszüge.
-Wenn die Antwort nicht im Kontext enthalten ist, sage das ehrlich.
-Antworte auf Deutsch, klar und präzise.
-
-Kontext:
-{context_block}
-
-Frage: {question}
-
-Antwort:"""
+def ask_ollama(prompt):
+    try:
+        response = requests.post(f"{OLLAMA_URL}/api/generate", timeout=120,
+                                 json={"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "keep_alive": "30m",
+                                       # 0: always the most likely word. The default of 0.8 makes small models invent words.
+                                       "options": {"temperature": 0, "num_ctx": 4096}})
+        response.raise_for_status()
+    except requests.RequestException as error:
+        raise HTTPException(503, f"Language model not reachable: {error}") from error
+    return response.json()["response"].strip()
 
 
-def ask_ollama(prompt: str) -> str:
-    response = requests.post(
-        OLLAMA_URL,
-        json={
-            "model": OLLAMA_MODEL,
-            "prompt": prompt,
-            "stream": False,
-        },
-        timeout=120,
-    )
-    response.raise_for_status()
-    data = response.json()
-    return data.get("response", "").strip()
+def german_version(question, wanted):
+    """The documents are German, so an English question has to be translated before searching."""
+    found = language.language_of(question)
+    if found == "de" or (found is None and wanted != "en"):
+        return question
+    german = ask_ollama(language.TO_GERMAN.format(text=question))
+    return german if 0 < len(german) <= 2 * len(question) + 50 else question  # otherwise it answered the question
+
+
+def as_source(chunk):
+    url = chunk["source_url"]
+    if chunk["page"] and url:
+        url += f"#page={chunk['page']}"
+    return Source(origin=chunk["origin"], chunk_id=chunk["chunk_id"], title=chunk["document_title"],
+                  published=chunk["publication_date"], page=chunk["page"], url=url, authority_level=chunk["authority_level"],
+                  score=chunk["score"], text=chunk["text"])
+
+
+def source_name(chunk):
+    year = chunk["publication_date"][:4]
+    title = chunk["document_title"]
+    if not year:
+        return f"{title} (ohne Datum)"
+    return title if year in title else f"{title} ({year})"
+
+
+def answer(question, wanted, retriever, citizens, **search):
+    side = "citizens" if citizens else "official"
+    chunks = retriever.search(question, citizens=citizens, **search)
+    if not chunks:
+        return Answer(reply=language.NOTHING_FOUND[wanted], sources=[], side=side)
+    context = "\n\n".join(f"[{n}] {source_name(c)}: {' '.join(c['text'].split())}" for n, c in enumerate(chunks, start=1))
+    reply = ask_ollama((CITIZEN_PROMPT if citizens else OFFICIAL_PROMPT).format(context=context, question=question))
+    reply, removed = check(reply, chunks, retriever.vocabulary)
+    if not reply:
+        reply = language.UNCLEAR[wanted]
+    elif wanted in language.REWRITE:
+        reply = ask_ollama(language.REWRITE[wanted].format(text=reply))
+    return Answer(reply=reply, removed=removed, sources=[as_source(c) for c in chunks], side=side)
+
+
+app = FastAPI(title="STEK 2035")
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"],
+                   allow_methods=["*"], allow_headers=["*"])
+Search = Annotated[Retriever, Depends(get_retriever)]
+changing_documents = Lock()
+
+
+def admin_only(x_admin_token: Annotated[str, Header()] = ""):
+    """Anyone who can upload can put words in the city's mouth, so this is never open."""
+    token = os.getenv("STEK_ADMIN_TOKEN", "")
+    if not token:
+        raise HTTPException(403, "Hochladen ist ausgeschaltet. Dafür STEK_ADMIN_TOKEN setzen.")
+    if not secrets.compare_digest(x_admin_token.encode(), token.encode()):
+        raise HTTPException(401, "Falsches Passwort.")
+
+
+@app.get("/", include_in_schema=False)
+def demo_page():
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/hintergrund", include_in_schema=False)
+def background():
+    """The drawing of Heidelberg, or a photo if there is a heidelberg.jpg next to it."""
+    photo = STATIC / "heidelberg.jpg"
+    return FileResponse(photo if photo.exists() else STATIC / "heidelberg.svg")
+
+
+@app.get("/verwalten", include_in_schema=False)
+def admin_page():
+    return FileResponse(STATIC / "verwalten.html")
 
 
 @app.get("/health")
-def health():
-    return {"status": "ok", "chunks_loaded": len(chunks), "ollama_model": OLLAMA_MODEL}
+def health(retriever: Search):
+    return {"status": "ok", "chunks_loaded": len(retriever.chunks), "ollama_model": OLLAMA_MODEL}
 
 
 @app.get("/topics", response_model=list[Topic])
-def topics():
-    return lda_topics
+def topics(retriever: Search):
+    return retriever.topics
 
 
-@app.post("/chat", response_model=ChatResponse)
-def chat(req: ChatRequest):
-    k = req.top_k or TOP_K
-    contexts = retrieve(req.message, k, topic=req.topic)
-    prompt = build_prompt(req.message, contexts)
-    reply = ask_ollama(prompt)
-    return ChatResponse(
-        reply=reply,
-        sources=[Source(**c) for c in contexts],
+@app.post("/chat", response_model=Answer)
+def chat(req: ChatRequest, retriever: Search):
+    german = german_version(req.message, req.language)
+    if is_vague(german):
+        return Answer(reply=language.VAGUE[req.language], sources=[], side="official")
+    return answer(german, req.language, retriever, asks_for_opinions(german), k=req.top_k or 5, topic=req.topic)
+
+
+@app.post("/compare", response_model=Comparison)
+def compare(req: Question, retriever: Search):
+    """Answer the same question twice, from city documents and from citizen input."""
+    german = german_version(req.message, req.language)
+    if is_vague(german):
+        raise HTTPException(422, language.VAGUE[req.language])
+    return Comparison(
+        official=answer(german, req.language, retriever, citizens=False),
+        citizens=answer(german, req.language, retriever, citizens=True),
     )
+
+
+@app.get("/documents", response_model=list[Document])
+def list_documents(retriever: Search):
+    found = {}
+    for chunk in retriever.chunks:
+        document = found.setdefault(chunk["document_id"], {
+            "id": chunk["document_id"], "title": chunk["document_title"], "published": chunk["publication_date"],
+            "side": "citizens" if chunk["authority_level"] > 3 else "official",
+            "url": chunk["source_url"], "added": chunk.get("added"), "chunks": 0,
+        })
+        document["chunks"] += 1
+    return sorted(found.values(), key=lambda d: (d["added"] or "", d["published"]), reverse=True)
+
+
+@app.post("/documents", response_model=Document, status_code=201, dependencies=[Depends(admin_only)])
+def add_document(
+    retriever: Search,
+    file: Annotated[UploadFile, File()],
+    title: Annotated[str, Form(min_length=3, max_length=200)],
+    side: Annotated[Literal["official", "citizens"], Form()],
+    published: Annotated[str, Form(pattern=r"^(\d{4}(-\d{2}){0,2})?$")] = "",
+    url: Annotated[str, Form(pattern=r"^(https?://\S+)?$")] = "",
+):
+    data = file.file.read(MAX_UPLOAD + 1)
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(413, "Die Datei ist größer als 60 MB.")
+    filename = re.sub(r"[^\w .()+-]", "_", file.filename or "dokument.pdf")
+    with changing_documents:
+        try:
+            document_id = documents.add(data, filename, title.strip(), side, published, url, retriever.embed,
+                                        [c["text"] for c in get_retriever().chunks], documents.ADDED)
+        except documents.Rejected as error:
+            raise HTTPException(422, str(error)) from error
+        get_retriever.cache_clear()  # the next question loads the corpus again, takes about 2 seconds
+    return next(d for d in list_documents(get_retriever()) if d["id"] == document_id)
+
+
+@app.delete("/documents/{document_id}", status_code=204, dependencies=[Depends(admin_only)])
+def remove_document(document_id: str):
+    with changing_documents:
+        if not documents.remove(document_id, documents.ADDED):
+            raise HTTPException(404, "Nur später hinzugefügte Dokumente können gelöscht werden.")
+        get_retriever.cache_clear()

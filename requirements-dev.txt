@@ -1,0 +1,10 @@
+# enough for the tests, without torch and the embedding model
+fastapi
+httpx
+numpy
+pytest
+rank-bm25
+requests
+snowballstemmer
+pymupdf
+python-multipart

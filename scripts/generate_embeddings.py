@@ -35,7 +35,7 @@ from sentence_transformers import SentenceTransformer
 # --------------------------------------------------------------------------- #
 # Config — edit these two paths if your layout differs, or pass them as args.
 # --------------------------------------------------------------------------- #
-CHUNKS_PATH = Path("corpus/corpus_v2/chunks_v2_chunks.jsonl")
+CHUNKS_PATH = Path("corpus/corpus_v2/corpus_v2_chunks.jsonl")
 OUT_DIR = Path("corpus/corpus_v2")
 
 MODELS = {
@@ -43,8 +43,8 @@ MODELS = {
     "e5large": {"hf": "intfloat/multilingual-e5-large", "prefix": "passage: ", "batch": 32},
     "bgem3":   {"hf": "BAAI/bge-m3",                     "prefix": "",          "batch": 16},
 }
-# Output file per model: embeddings_<key>.npy
-OUT_TEMPLATE = "embeddings_{key}.npy"
+# Output file per model: embeddings_v2_<key>.npy
+OUT_TEMPLATE = "embeddings_v2_{key}.npy"
 
 
 def load_chunks(path: Path):

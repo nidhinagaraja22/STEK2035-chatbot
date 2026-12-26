@@ -1,0 +1,129 @@
+"""Checks the parts that broke before. Runs without the embedding model and without Ollama."""
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from backend import rag_server
+from backend.retrieval import Retriever, asks_for_opinions, is_vague, without_plan_name
+
+
+@pytest.fixture(scope="module")
+def retriever():
+    r = Retriever(embed=None)
+    by_text = {}
+
+    # Stand-in for the model: use the stored vector of the best keyword match.
+    def embed(text):
+        if text not in by_text:
+            by_text[text] = r.vectors[np.argmax(r.keyword_scores(text.removeprefix("query: ")))]
+        return by_text[text]
+
+    r.embed = embed
+    return r
+
+
+@pytest.fixture
+def client(retriever, monkeypatch):
+    monkeypatch.setattr(rag_server, "ask_ollama", lambda prompt: "Antwort [1]")
+    rag_server.app.dependency_overrides[rag_server.get_retriever] = lambda: retriever
+    yield TestClient(rag_server.app)
+    rag_server.app.dependency_overrides.clear()
+
+
+def test_every_topic_can_be_searched(client):
+    topics = client.get("/topics").json()
+    assert topics
+    for topic in topics:
+        response = client.post("/chat", json={"message": "Wie viele Wohnungen werden gebaut?", "topic": topic["id"]})
+        assert response.status_code == 200
+        assert response.json()["sources"]
+
+
+def test_policy_question_gets_no_citizen_sources(client):
+    sources = client.post("/chat", json={"message": "Wie wird der Radverkehr ausgebaut?"}).json()["sources"]
+    assert len(sources) == 5
+    assert all(s["authority_level"] <= 3 for s in sources)
+
+
+def test_compare_keeps_both_sides_apart(client):
+    data = client.post("/compare", json={"message": "Was passiert mit dem Autoverkehr?"}).json()
+    assert all(s["authority_level"] <= 3 for s in data["official"]["sources"])
+    assert all(s["authority_level"] >= 4 for s in data["citizens"]["sources"])
+
+
+def test_public_event_counts_as_citizen_input(retriever):
+    # The Zukunftsreise was an event with 400 citizens but used to be labelled as official.
+    assert {c["authority_level"] for c in retriever.chunks if c["document_id"] == "zukunftsreise_2035"} == {4}
+
+
+def test_question_about_the_plan_uses_the_plan(retriever):
+    hits = retriever.search("Wie viele Kilometer Fernwärmeleitung müssen laut STEK 2035 neu verlegt werden?")
+    assert any("100 Kilometer Fernwärmeleitung" in " ".join(h["text"].split()) for h in hits)
+    assert sum(h["authority_level"] == 1 for h in hits) >= 2
+
+
+def test_replaced_plan_is_only_used_for_questions_about_the_past(retriever):
+    def documents(question):
+        return {h["document_id"] for h in retriever.search(question, k=10)}
+
+    assert "stadtentwicklungsplan_2015" not in documents("Wie soll preiswertes Wohnen mit einem kommunalen Bodenfonds entstehen?")
+    assert "stadtentwicklungsplan_2015" in documents("Was stand 2015 zum preiswerten Wohnen und zum Bodenfonds im Plan?")
+
+
+def test_no_duplicates_and_few_web_pages(retriever):
+    for question in ("Welche Ziele hat das STEK 2035?", "Was tut die Stadt für Umwelt und Natur?"):
+        hits = retriever.search(question)
+        assert len({" ".join(h["text"].split()) for h in hits}) == len(hits)
+        assert sum(h["document_id"] == "website_html" for h in hits) <= 2
+
+
+def test_document_sources_have_pages(retriever):
+    documents = [c for c in retriever.chunks if c["source"] == "document"]
+    assert sum(c["page"] is not None for c in documents) > 0.99 * len(documents)
+
+
+@pytest.mark.parametrize("question, vague", [
+    ("Was plant Heidelberg?", True),
+    ("Erzähl mir was.", True),
+    ("Was ist das STEK 2035?", False),
+    ("Bis wann will Heidelberg klimaneutral sein?", False),
+])
+def test_vague_questions(question, vague):
+    assert is_vague(question) == vague
+
+
+@pytest.mark.parametrize("question, opinions", [
+    ("Was wünschen sich junge Menschen in der Altstadt?", True),
+    ("Welche Kritik haben Anwohner?", True),
+    ("Wie will die Stadt Bürger beteiligen?", False),
+    ("Was sagt das STEK über Menschen mit Behinderung?", False),
+])
+def test_opinion_questions(question, opinions):
+    assert asks_for_opinions(question) == opinions
+
+
+def test_plan_name_is_removed_only_if_something_is_left():
+    assert without_plan_name("Was sind Kulturangebote laut STEK 2035?") == "Was sind Kulturangebote ?"
+    assert without_plan_name("Was ist das STEK 2035?") == "Was ist das STEK 2035?"
+
+
+def test_no_keyword_match_leaves_ranking_to_the_embeddings(retriever):
+    everything = np.arange(len(retriever.chunks))
+    similarity = retriever.vectors @ retriever.vectors[100]
+    ranked = retriever.rank(similarity, np.zeros(len(everything)), everything)
+    assert ranked[0] == 100
+
+
+def test_bad_input_and_missing_model(client, monkeypatch):
+    assert client.post("/chat", json={"message": "Radwege", "top_k": -1}).status_code == 422
+    assert client.post("/compare", json={"message": "Was plant Heidelberg?"}).status_code == 422
+    monkeypatch.undo()
+    monkeypatch.setattr(rag_server, "OLLAMA_URL", "http://127.0.0.1:9")
+    assert client.post("/chat", json={"message": "Radwege"}).status_code == 503
+
+
+def test_pages_and_background(client):
+    for path, kind in (("/", "text/html"), ("/verwalten", "text/html"), ("/hintergrund", "image/")):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith(kind)
