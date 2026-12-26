@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from backend import documents, language
 from backend.check import check
-from backend.retrieval import Retriever, asks_for_opinions, is_vague
+from backend.retrieval import Retriever, asks_for_opinions, for_the_city, is_vague
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:32b")
@@ -37,6 +37,7 @@ Beantworte die Frage nur mit diesen Auszügen.
 Regeln:
 - Drei bis fünf kurze, vollständige Sätze. Keine Überschrift, keine Liste.
 - Bleib nah am Wortlaut der Auszüge und erfinde nichts dazu.
+- Schreib Zahlen eindeutig, zum Beispiel: Der Anteil liegt bei 56 Prozent.
 - Ans Ende jedes Satzes kommt die Nummer des Auszugs in eckigen Klammern, zum Beispiel: Die Stadt baut neue Radwege [2].
 - Wenn sich Auszüge widersprechen, gilt das Stadtentwicklungskonzept 2035, danach der neuere Auszug.
 - Lass Auszüge weg, die nicht zur Frage passen. Wenn keiner passt, sag das in einem Satz.
@@ -53,6 +54,7 @@ Regeln:
 - Drei bis fünf kurze, vollständige Sätze. Keine Überschrift, keine Liste.
 - Es sind Meinungen und Wünsche, keine Beschlüsse. Schreib zum Beispiel: Einige wünschen sich mehr Radwege [2].
 - Bleib nah am Wortlaut der Auszüge und erfinde nichts dazu.
+- Schreib Zahlen eindeutig, zum Beispiel: Der Anteil liegt bei 56 Prozent.
 - Ans Ende jedes Satzes kommt die Nummer des Auszugs in eckigen Klammern.
 - Wenn sich Aussagen widersprechen, nenne beide Seiten.
 - Dreh keine Aussage um. Kritik bleibt Kritik.
@@ -86,6 +88,7 @@ class Source(BaseModel):
 
 class Answer(BaseModel):
     reply: str
+    original: str | None = None  # the checked German text if reply is a translation
     removed: int = 0  # sentences the sources didn't support
     sources: list[Source]
     side: Literal["official", "citizens"]
@@ -170,12 +173,13 @@ def answer(question, wanted, retriever, citizens, **search):
         return Answer(reply=language.NOTHING_FOUND[wanted], sources=[], side=side)
     context = "\n\n".join(f"[{n}] {source_name(c)}: {' '.join(c['text'].split())}" for n, c in enumerate(chunks, start=1))
     reply = ask_ollama((CITIZEN_PROMPT if citizens else OFFICIAL_PROMPT).format(context=context, question=question))
-    reply, removed = check(reply, chunks, retriever.vocabulary)
+    reply, removed = check(reply, chunks, retriever.vocabulary, question)
+    original = None
     if not reply:
         reply = language.UNCLEAR[wanted]
     elif wanted in language.REWRITE:
-        reply = ask_ollama(language.REWRITE[wanted].format(text=reply))
-    return Answer(reply=reply, removed=removed, sources=[as_source(c) for c in chunks], side=side)
+        original, reply = reply, ask_ollama(language.REWRITE[wanted].format(text=reply))
+    return Answer(reply=reply, original=original, removed=removed, sources=[as_source(c) for c in chunks], side=side)
 
 
 app = FastAPI(title="STEK 2035")
@@ -236,7 +240,7 @@ def compare(req: Question, retriever: Search):
     if is_vague(german):
         raise HTTPException(422, language.VAGUE[req.language])
     return Comparison(
-        official=answer(german, req.language, retriever, citizens=False),
+        official=answer(for_the_city(german), req.language, retriever, citizens=False),
         citizens=answer(german, req.language, retriever, citizens=True),
     )
 

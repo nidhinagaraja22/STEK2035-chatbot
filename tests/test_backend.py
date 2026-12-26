@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import rag_server
-from backend.retrieval import Retriever, asks_for_opinions, is_vague, without_plan_name
+from backend.retrieval import Retriever, asks_for_opinions, for_the_city, is_vague, without_plan_name
 
 
 @pytest.fixture(scope="module")
@@ -68,6 +68,21 @@ def test_replaced_plan_is_only_used_for_questions_about_the_past(retriever):
 
     assert "stadtentwicklungsplan_2015" not in documents("Wie soll preiswertes Wohnen mit einem kommunalen Bodenfonds entstehen?")
     assert "stadtentwicklungsplan_2015" in documents("Was stand 2015 zum preiswerten Wohnen und zum Bodenfonds im Plan?")
+
+
+def test_charts_without_labels_are_not_used(retriever):
+    hits = retriever.search("Wie gern fahren die Befragten Auto, Fahrrad und ÖPNV laut Mobilitätsbefragung SrV 2023?", k=10)
+    assert not any("44 % 36 % 38 %" in " ".join(h["text"].split()) for h in hits)
+
+
+@pytest.mark.parametrize("question, for_city", [
+    ("Was sagen die Bürger zu Autos in der Altstadt?", "Was plant die Stadt zu Autos in der Altstadt?"),
+    ("Was denken die Leute über Radwege?", "Was plant die Stadt zu Radwege?"),
+    ("Wie wurden Bürgerinnen und Bürger am STEK 2035 beteiligt?", None),
+    ("Wie wird die Stadt klimaneutral?", None),
+])
+def test_city_column_searches_for_plans(question, for_city):
+    assert for_the_city(question) == (for_city or question)
 
 
 def test_no_duplicates_and_few_web_pages(retriever):

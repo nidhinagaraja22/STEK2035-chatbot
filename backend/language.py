@@ -27,7 +27,8 @@ Beantworte sie nicht. Schreib nur die Frage.
 # The answer is always written and checked in German first, because the sources are German.
 REWRITE = {
     "en": """Translate the text into English.
-Keep every number like [2] where it is. Keep German names of places and programmes. Add nothing.
+Keep every number like [2] where it is. Copy figures exactly: "liegt mit 56 Prozent niedriger" is "is lower, at 56 percent".
+Keep German names of places and programmes. Add nothing.
 Write only the translation.
 
 {text}""",

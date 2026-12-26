@@ -60,6 +60,9 @@ h2 { font-size: 21px; margin: 0; }
 .reply a { color: inherit; font-size: .8em; vertical-align: 2px; }
 .removed { margin: 12px 0 0; font-size: 15px; color: var(--muted); }
 .removed:empty { display: none; }
+.original { margin: 12px 0 0; font-size: 15px; }
+.original summary { color: var(--muted); padding: 4px 0; }
+.original[hidden] { display: none; }
 .sources { list-style: none; margin: 24px 0 0; padding: 0; font-size: 15px; }
 .sources li { border-top: 1px solid var(--line); }
 summary { padding: 9px 0; cursor: pointer; }
@@ -109,6 +112,7 @@ footer { max-width: 1080px; margin: 0 auto; padding: 0 24px 40px; font-size: 15p
       <p class="note" data-text="cityNote"></p>
       <div class="reply"></div>
       <p class="removed"></p>
+      <details class="original" hidden></details>
       <ol class="sources"></ol>
     </section>
     <div id="river"></div>
@@ -117,6 +121,7 @@ footer { max-width: 1080px; margin: 0 auto; padding: 0 24px 40px; font-size: 15p
       <p class="note" data-text="peopleNote"></p>
       <div class="reply"></div>
       <p class="removed"></p>
+      <details class="original" hidden></details>
       <ol class="sources"></ol>
     </section>
   </div>
@@ -140,6 +145,7 @@ const TEXT = {
     openPage: n => `PDF auf Seite ${n} öffnen`,
     openSource: "Quelle öffnen",
     noDate: "ohne Datum",
+    original: "Geprüfte Fassung in Standarddeutsch",
     waiting: "Beide Antworten werden geschrieben, das kann eine Weile dauern.",
     noModel: "Das Sprachmodell antwortet nicht. Läuft Ollama?",
     failed: "Die Frage konnte nicht verarbeitet werden.",
@@ -164,6 +170,7 @@ const TEXT = {
     openPage: n => `Open PDF on page ${n}`,
     openSource: "Open source",
     noDate: "no date",
+    original: "Checked German original",
     waiting: "Both answers are being written, this can take a while.",
     noModel: "The language model does not respond. Is Ollama running?",
     failed: "The question could not be processed.",
@@ -252,6 +259,10 @@ form.onsubmit = async event => {
     for (const [side, key] of [["city", "official"], ["people", "citizens"]]) {
       writeReply(document.querySelector(`.${side} .reply`), side, data[key]);
       document.querySelector(`.${side} .removed`).textContent = data[key].removed ? text.removed(data[key].removed) : "";
+      const original = document.querySelector(`.${side} .original`);
+      original.hidden = !data[key].original;
+      original.open = false;
+      original.replaceChildren(element("summary", text.original), element("blockquote", data[key].original ?? "", {lang: "de"}));
       writeSources(document.querySelector(`.${side} .sources`), side, data[key].sources);
     }
     statusLine.textContent = "";

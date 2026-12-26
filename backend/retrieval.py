@@ -26,6 +26,7 @@ POOL = 50            # candidates taken from each ranking before merging
 RRF_K = 20           # 60 is common, but then the best keyword hit loses to chunks that are mediocre in both
 KEYWORD_WEIGHT = 0.5  # with 1 the keywords push out good embedding results
 WEB_WEIGHT = 0.8     # web pages have no date and are sometimes out of date
+CHART_SHARE = 0.35   # more numbers than this and it is a chart that lost its labels
 MAX_WEB_CHUNKS = 2   # web pages repeat the same intro text and push out the reports
 MIN_PLAN_CHUNKS = 2  # if someone asks what the STEK says, the STEK has to be in the context
 REPLACED = {"stadtentwicklungsplan_2015"}  # "Das Stadtentwicklungskonzept ersetzt den bestehenden Stadtentwicklungsplan"
@@ -87,6 +88,20 @@ def asks_for_opinions(question):
     return bool(ASKS_PEOPLE.search(question) or EVENT.search(question))
 
 
+def for_the_city(question):
+    """ "Was sagen Bürger zu Autos?" finds surveys, but the city column should show plans."""
+    match = ASKS_PEOPLE.search(question)
+    if not match or not re.match(OPINION, match[0], re.I):
+        return question
+    topic = re.sub(r"^\s*(?:über|von)\b", "zu", question[match.end():]).strip(" ?.")
+    return f"Was plant die Stadt {topic}?" if tokenize(topic) else question
+
+
+def is_chart(text):
+    words = text.split()
+    return sum(bool(re.fullmatch(r"[\d.,%–+-]+", w)) for w in words) >= CHART_SHARE * len(words)
+
+
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -130,6 +145,7 @@ class Retriever:
                         "top_words": t["top_words"], "chunk_count": int(np.sum(self.topic == t["id"]))}
                        for t in topics["topics"]]
         self.level = np.array([c["authority_level"] for c in self.chunks])
+        self.chart = np.array([is_chart(c["text"]) for c in self.chunks])
         self.replaced = np.array([c["document_id"] in REPLACED for c in self.chunks])
         self.bm25 = BM25Okapi([tokenize(c["text"]) for c in self.chunks])
         self.vocabulary = set(self.bm25.idf)
@@ -167,6 +183,7 @@ class Retriever:
     def search(self, question, k=5, citizens=False, topic=None):
         """Return the k best chunks, either from official documents or from citizens."""
         mask = self.level > LAST_OFFICIAL_LEVEL if citizens else self.level <= LAST_OFFICIAL_LEVEL
+        mask = mask & ~self.chart
         if topic is not None:
             mask = mask & (self.topic == topic)
         if not PAST.search(question):  # otherwise ideas from 2015 look like current plans

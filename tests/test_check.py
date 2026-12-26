@@ -62,3 +62,17 @@ COMMENTS = [{"document_title": "Online-Beteiligung 2024", "text":
 ])
 def test_added_negation_is_removed(sentence, removed, vocabulary):
     assert check(sentence, COMMENTS, vocabulary)[1] == removed
+
+
+@pytest.mark.parametrize("sentence, removed", [
+    ("Es gibt ein Wohnraumdefizit für 30.750 Menschen.", 0),
+    ("Es gibt ein Wohnraumdefizit für 37.050 Menschen.", 1),
+])
+def test_wrong_numbers_are_removed(sentence, removed, vocabulary):
+    assert check(sentence, COMMENTS, vocabulary)[1] == removed
+
+
+def test_numbers_from_lists_and_from_the_question_are_fine(vocabulary):
+    text = "1. Es gibt ein Wohnraumdefizit für 30.750 Menschen.\n2. Bis 2035 fehlen Räume für Musik in den Stadtteilen."
+    assert check(text, COMMENTS, vocabulary)[1] == 1
+    assert check(text, COMMENTS, vocabulary, "Was fehlt bis 2035?")[1] == 0

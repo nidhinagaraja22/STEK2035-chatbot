@@ -1,7 +1,7 @@
 """Checks an answer against its sources before anyone sees it.
 
 Works on words, so it finds invented terms, wrong source numbers, sentences from
-nowhere and an added "nicht". It doesn't understand the text, so other ways of
+nowhere, wrong numbers and an added "nicht". It doesn't understand the text, so other ways of
 twisting a statement still get through.
 """
 import re
@@ -22,6 +22,13 @@ NEGATION = re.compile(r"\b(?:nicht(?! nur)|nichts|nie|niemals|kein\w*|weder|ohne
 LACK = re.compile(r"\b(?:fehl\w+|mangel\w*)\b", re.I)
 # sentences, list items, and "OB", which ends each comment in the online participation report
 PASSAGE = re.compile(r"(?<=[.!?])\s+|\s+(?=[-–•]\s)|\s+OB\s+")
+
+NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+LIST_NUMBER = re.compile(r"^\s*\d+\.\s+")
+
+
+def numbers(text):
+    return {n.replace(".", "") for n in NUMBER.findall(text)}  # 1.000 and 1000 are the same
 
 
 def share(words, source):
@@ -56,14 +63,16 @@ def adds_negation(text, words, chunks):
     return not (NEGATION.search(closest) or LACK.search(closest))
 
 
-def check(reply, chunks, vocabulary):
+def check(reply, chunks, vocabulary, question=""):
     """Return the answer without unsupported sentences and how many were removed."""
     sources = [set(tokenize(f"{c['document_title']} {c['text']}")) for c in chunks]
-    paragraphs = " ".join(c["text"] for c in chunks)
+    paragraphs = " ".join(f"{c['document_title']} {c['text']}" for c in chunks)
+    known_numbers = numbers(f"{paragraphs} {question}")
     lines, removed = [], 0
     for line in reply.replace("**", "").split("\n"):
         if "§" not in paragraphs:
             line = FAKE_PARAGRAPH.sub("", line)
+        line = LIST_NUMBER.sub("", line)
         kept = []
         for sentence in SENTENCE_END.split(line.strip()):
             text = SOURCE_NUMBER.sub("", sentence).strip()
@@ -73,7 +82,7 @@ def check(reply, chunks, vocabulary):
                 continue
             shares = [share(words, source) for source in sources]
             if (max(shares) < MIN_SHARE or invented_nouns(text, sources, vocabulary)
-                    or adds_negation(text, words, chunks)):
+                    or numbers(text) - known_numbers or adds_negation(text, words, chunks)):
                 removed += 1
                 continue
             named = [int(n) for group in SOURCE_NUMBER.findall(sentence) for n in group.split(",")]

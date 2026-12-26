@@ -42,7 +42,8 @@ save it as `heidelberg.jpg` in the same folder. An evening photo with a calm lef
 
 Questions can be asked in German or English, and the answer language is chosen separately. The documents
 are German, so an English question is translated by the model before searching. Without that the keyword
-search finds nothing. The answer is written and checked in German and then translated.
+search finds nothing. The answer is written and checked in German and then translated. The German text can be opened below each
+translation, because the translation itself is not checked.
 `/?lang=en&frage=cycling` links straight to an English answer.
 
 ## New documents
@@ -73,7 +74,7 @@ Only PDFs are updated this way. The text of the web pages is still the scraped v
 3. **Answer.** A local model writes the answer from five chunks.
 4. **Check.** `backend/check.py` compares every sentence with the sources before it is shown. Sentences that
    share too few words with any source or contain nouns that appear nowhere in the corpus are deleted, wrong
-   source numbers are corrected. The page says how many sentences were deleted.
+   source numbers are corrected. The same goes for sentences with a number that is in none of the sources. The page says how many sentences were deleted.
 
 Some rules in `backend/retrieval.py` look odd without the reason behind them:
 
@@ -85,6 +86,8 @@ Some rules in `backend/retrieval.py` look odd without the reason behind them:
 - Keywords count half as much as embeddings. With equal weight they pushed out good results.
 - The city development plan of 2015 is only searched if the question is about the past. The STEK replaced it,
   but ideas from 2015 ended up in answers about current plans.
+- 46 chunks are charts that lost their labels when the PDFs were read. They are skipped, because the model
+  turned loose numbers into facts.
 - If the question mentions the STEK, at least two chunks have to come from the STEK.
 
 ## Does it work?

@@ -70,6 +70,7 @@ def test_only_the_checked_answer_is_translated(ask):
     answer = ask("How will cycling be expanded?", "en", model)
     assert answer["removed"] == 1
     assert "Pizza" not in model.prompts[-1]
+    assert answer["original"] in model.prompts[-1]
 
 
 def test_german_question_needs_no_extra_model_call(ask):
