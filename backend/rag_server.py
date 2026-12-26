@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from backend import documents, language
-from backend.check import check
+from backend.check import check, past_plans, some_not_many
 from backend.retrieval import Retriever, asks_for_opinions, for_the_city, is_vague
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
@@ -182,11 +182,12 @@ def answer(question, wanted, retriever, citizens, **search):
     reply = ask_ollama((CITIZEN_PROMPT if citizens else OFFICIAL_PROMPT).format(
         context=context, question=question, year=date.today().year))
     reply, removed = check(reply, chunks, retriever.vocabulary, question)
+    reply = some_not_many(reply, chunks) if citizens else past_plans(reply, date.today().year)
     original = None
     if not reply:
         reply = language.UNCLEAR[wanted]
     elif wanted in language.REWRITE:
-        original, reply = reply, ask_ollama(language.REWRITE[wanted].format(text=reply))
+        original, reply = reply, ask_ollama(language.rewrite_prompt(reply, wanted))
     return Answer(reply=reply, original=original, removed=removed, sources=[as_source(c) for c in chunks], side=side)
 
 

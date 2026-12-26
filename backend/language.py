@@ -24,13 +24,18 @@ TO_GERMAN = """Übersetze die Frage ins Deutsche. Wenn sie schon deutsch ist, gi
 Beantworte sie nicht. Schreib nur die Frage.
 
 {text}"""
+# gemma3:4b ignores a word list in the prompt, so these are replaced before it translates.
+TERMS = {
+    r"\bdes Umweltverbund(?:e?s)?\b": "von walking, cycling and public transport",
+    r"\b(?:(?:der|dem|den) )?Umweltverbund\b": "walking, cycling and public transport",
+    r"\bÖPNV\b": "public transport",
+    r"\bMIV\b": "car traffic",
+}
 # The answer is always written and checked in German first, because the sources are German.
 REWRITE = {
     "en": """Translate the text into English.
 Keep every number like [2] where it is. Copy figures exactly: "liegt mit 56 Prozent niedriger" is "is lower, at 56 percent".
 Keep German names of places and programmes. Add nothing.
-Umweltverbund: walking, cycling and public transport. MIV: car traffic. ÖPNV: public transport.
-Aufenthaltsqualität: how pleasant a place is to spend time in. Verweilen: spend time.
 Write only the translation.
 
 {text}""",
@@ -54,3 +59,10 @@ def language_of(text):
     if german == english:
         return None
     return "de" if german > english else "en"
+
+
+def rewrite_prompt(text, wanted):
+    if wanted == "en":
+        for german, english in TERMS.items():
+            text = re.sub(german, english, text)
+    return REWRITE[wanted].format(text=text)

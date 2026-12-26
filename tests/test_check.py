@@ -1,7 +1,7 @@
 """The bad sentences are real answers of qwen2.5:3b and gemma3:4b."""
 import pytest
 
-from backend.check import check
+from backend.check import check, past_plans, some_not_many
 from backend.retrieval import Retriever, tokenize
 
 CHUNKS = [
@@ -76,3 +76,19 @@ def test_numbers_from_lists_and_from_the_question_are_fine(vocabulary):
     text = "1. Es gibt ein Wohnraumdefizit für 30.750 Menschen.\n2. Bis 2035 fehlen Räume für Musik in den Stadtteilen."
     assert check(text, COMMENTS, vocabulary)[1] == 1
     assert check(text, COMMENTS, vocabulary, "Was fehlt bis 2035?")[1] == 0
+
+
+@pytest.mark.parametrize("before, after", [
+    ("Die Stadt plant für 2024 einen Radweg [1].", "Die Stadt plante für 2024 einen Radweg [1]."),
+    ("Bis 2024 sollen Wege entstehen [1].", "Bis 2024 sollten Wege entstehen [1]."),
+    ("Die Stadt plant bis 2035 mehr Grün [1].", "Die Stadt plant bis 2035 mehr Grün [1]."),
+    ("Laut Bericht 2023 plant die Stadt mehr Grün [1].", "Laut Bericht 2023 plant die Stadt mehr Grün [1]."),
+])
+def test_plans_for_past_years(before, after):
+    assert past_plans(f"Erste Zeile [1].\n{before}", 2026) == f"Erste Zeile [1].\n{after}"
+
+
+def test_a_few_comments_are_not_many():
+    reply = "Viele Menschen wünschen sich weniger Autos [1]."
+    assert some_not_many(reply, [{"text": "OB weniger Autos OB"}]) == "Einige Menschen wünschen sich weniger Autos [1]."
+    assert some_not_many(reply, [{"text": "Viele Teilnehmende wünschen sich weniger Autos."}]) == reply

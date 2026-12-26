@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import rag_server
-from backend.language import language_of
+from backend.language import language_of, rewrite_prompt
 from backend.retrieval import Retriever
 
 IN_GERMAN = {
@@ -70,7 +70,7 @@ def test_only_the_checked_answer_is_translated(ask):
     answer = ask("How will cycling be expanded?", "en", model)
     assert answer["removed"] == 1
     assert "Pizza" not in model.prompts[-1]
-    assert answer["original"] in model.prompts[-1]
+    assert model.prompts[-1] == rewrite_prompt(answer["original"], "en")
 
 
 def test_german_question_needs_no_extra_model_call(ask):
@@ -96,3 +96,9 @@ def test_failed_translation_keeps_the_question(ask):
 ])
 def test_language_of(text, language):
     assert language_of(text) == language
+
+
+def test_planning_terms_are_replaced_before_translating():
+    text = "Die Förderung des Umweltverbundes hat Priorität [3]."
+    assert "Förderung von walking, cycling and public transport hat" in rewrite_prompt(text, "en")
+    assert text in rewrite_prompt(text, "einfach")

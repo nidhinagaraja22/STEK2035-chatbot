@@ -24,6 +24,10 @@ LACK = re.compile(r"\b(?:fehl\w+|mangel\w*)\b", re.I)
 PASSAGE = re.compile(r"(?<=[.!?])\s+|\s+(?=[-–•]\s)|\s+OB\s+")
 
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+PLANNED_FOR = re.compile(r"\b(?:[Ff]ür|[Bb]is|Ende|Jahr) (20\d\d)\b")
+PAST_TENSE = {"plant": "plante", "planen": "planten", "soll": "sollte", "sollen": "sollten"}
+MANY = re.compile(r"(?<![Ww]ie )\b([Vv])iele([nr]?)\b(?= (?:Menschen|Leute|Personen|Bürger|Teilnehm|Befragte|"
+                  r"wünschen|fordern|wollen|möchten|finden|kritisieren))")
 LIST_NUMBER = re.compile(r"^\s*\d+\.\s+")
 
 
@@ -61,6 +65,26 @@ def adds_negation(text, words, chunks):
     passages = [p for c in chunks for p in PASSAGE.split(" ".join(c["text"].split())) if len(tokenize(p)) > 1]
     closest = max(passages, key=lambda p: share(words, set(tokenize(p))), default="")
     return not (NEGATION.search(closest) or LACK.search(closest))
+
+
+def past_plans(reply, this_year):
+    """Old press releases are still online, so "Die Stadt plant für 2024" becomes "plante"."""
+    lines = []
+    for line in reply.split("\n"):
+        sentences = SENTENCE_END.split(line)
+        for i, sentence in enumerate(sentences):
+            years = [int(year) for year in PLANNED_FOR.findall(sentence)]
+            if years and max(years) < this_year:
+                sentences[i] = re.sub(r"\b(?:plant|planen|soll|sollen)\b", lambda verb: PAST_TENSE[verb[0]], sentence)
+        lines.append(" ".join(sentences))
+    return "\n".join(lines)
+
+
+def some_not_many(reply, chunks):
+    """A few comments are not "viele", unless the report itself says so."""
+    if any(MANY.search(c["text"]) for c in chunks):
+        return reply
+    return MANY.sub(lambda m: ("Ei" if m[1] == "V" else "ei") + "nige" + m[2], reply)
 
 
 def check(reply, chunks, vocabulary, question=""):
