@@ -113,8 +113,10 @@ def test_long_lists_are_split():
 def test_links_from_the_city_website():
     parser = PdfLinks()
     parser.feed('<p><a href="/a/AK%20STEK_3.pdf"><span>Dokumentation STEK 2035: 3. Sitzung AK STEK 02.04.2025</span> (8,3 MB)</a>'
-                '<a href="/a/12_pdf_STEK_Nachhaltigkeitsbericht_2026.pdf">Mehr dazu</a><a href="/b.html">Nein</a></p>')
+                '<a href="/a/12_pdf_STEK_Nachhaltigkeitsbericht_2026.pdf">Mehr dazu</a><a href="/b.html">Nein</a></p>'
+                '<h2>Nachhaltigkeitsbericht 2026</h2><p><a href="/a/61_Nachhaltigkeitsbericht.pdf">Mehr dazu</a> (13,3 MB)</p>')
     assert [describe(*link) for link in parser.links] == [
         ("Dokumentation STEK 2035: 3. Sitzung AK STEK 02.04.2025", "2025-04-02"),
         ("STEK Nachhaltigkeitsbericht 2026", "2026"),
+        ("Nachhaltigkeitsbericht 2026", "2026"),
     ]

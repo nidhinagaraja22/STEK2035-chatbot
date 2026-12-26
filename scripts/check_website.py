@@ -32,32 +32,44 @@ PAGES = {
 HEADERS = {"User-Agent": "STEK 2035 student project, checks these pages once a day"}
 
 
+HEADINGS = ("h1", "h2", "h3", "h4")
+
+
 class PdfLinks(HTMLParser):
     def __init__(self):
         super().__init__()
         self.links, self.href = [], None
+        self.heading, self.in_heading = "", False
 
     def handle_starttag(self, tag, attrs):
         if tag == "a":
             self.href, self.text = dict(attrs).get("href") or "", ""
+        elif tag in HEADINGS:
+            self.heading, self.in_heading = "", True
 
     def handle_data(self, data):
         if self.href is not None:
             self.text += data
+        if self.in_heading:
+            self.heading += data
 
     def handle_endtag(self, tag):
         if tag == "a" and self.href is not None:
             if urlsplit(self.href).path.lower().endswith(".pdf"):
-                self.links.append((self.href, " ".join(self.text.split())))
+                self.links.append((self.href, " ".join(self.text.split()), " ".join(self.heading.split())))
             self.href = None
+        elif tag in HEADINGS:
+            self.in_heading = False
 
 
 def filename(url):
     return unquote(urlsplit(url).path.rsplit("/", 1)[-1])
 
 
-def describe(url, link_text):
+def describe(url, link_text, heading):
     """Title and date, from the link text if it says something, otherwise from the file name."""
+    if link_text.startswith("Mehr dazu"):  # "Nachhaltigkeitsbericht 2026 / Mehr dazu"
+        link_text = heading
     title = re.sub(r"\s*\([\d,.]+ [KMG]B.*?\)$", "", link_text)
     if not re.search(r"STEK|MRO|bericht|konzept|plan\b|Dokumentation", title) or "PDF Dokument" in title:
         title = re.sub(r"^\d+_pdf_|\.pdf$", "", filename(url), flags=re.I).replace("_", " ")
@@ -82,12 +94,12 @@ def check(server, token, dry_run):
             continue
         parser = PdfLinks()
         parser.feed(response.text)
-        for href, text in parser.links:
+        for href, text, heading in parser.links:
             url = urljoin(page, href)
             if filename(url) in known:
                 continue
             known.add(filename(url))
-            title, published = describe(url, text)
+            title, published = describe(url, text, heading)
             print(f"new ({side}): {title}  {published or 'no date'}")
             if dry_run:
                 continue

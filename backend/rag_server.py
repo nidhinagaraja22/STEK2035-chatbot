@@ -52,7 +52,7 @@ CITIZEN_PROMPT = """Auszüge aus der Bürgerbeteiligung in Heidelberg:
 
 {context}
 
-Fasse zusammen, was Bürgerinnen und Bürger zu dieser Frage gesagt haben. Nutze nur diese Auszüge.
+Fasse zusammen, was die Teilnehmenden zu dieser Frage gesagt haben. Nutze nur diese Auszüge.
 Regeln:
 - Drei bis fünf kurze, vollständige Sätze. Keine Überschrift, keine Liste.
 - Es sind Meinungen und Wünsche, keine Beschlüsse.

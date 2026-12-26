@@ -135,6 +135,7 @@ class Retriever:
             chunk["page"] = pages.get(chunk["chunk_uid"])
             chunk["source_url"] = chunk["source_url"] or document["source_url"]
             chunk["document_title"] = document["document_title"]
+            chunk["publication_date"] = document["publication_date"]
             chunk["text"] = chunk["text"].replace("\ufffd", "")  # characters the PDF extraction couldn't read
             if chunk["document_id"] == "website_html":  # the first line of a page is its heading
                 heading = chunk["text"].strip().split("\n")[0][:70].strip()
