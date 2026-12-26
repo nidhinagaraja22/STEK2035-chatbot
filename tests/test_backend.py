@@ -1,4 +1,6 @@
 """Checks the parts that broke before. Runs without the embedding model and without Ollama."""
+from datetime import date
+
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -142,3 +144,21 @@ def test_pages_and_background(client):
         response = client.get(path)
         assert response.status_code == 200
         assert response.headers["content-type"].startswith(kind)
+
+
+def test_browser_asks_for_the_current_page(client):
+    assert client.get("/").headers["cache-control"] == "no-cache"
+
+
+def test_city_prompt_knows_the_year(client, monkeypatch):
+    prompts = []
+    monkeypatch.setattr(rag_server, "ask_ollama", lambda prompt: prompts.append(prompt) or "Antwort [1]")
+    client.post("/compare", json={"message": "Was plant die Stadt für Autos in der Altstadt?"})
+    assert any(f"Wir haben das Jahr {date.today().year}" in prompt for prompt in prompts)
+
+
+def test_single_opinions_are_marked_for_the_model(retriever):
+    opinion = next(c for c in retriever.chunks if c["authority_level"] == 5)
+    report = next(c for c in retriever.chunks if c["authority_level"] == 4)
+    assert "Einzelmeinung" in rag_server.source_name(opinion)
+    assert "Einzelmeinung" not in rag_server.source_name(report)

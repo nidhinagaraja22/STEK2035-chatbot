@@ -29,6 +29,8 @@ REWRITE = {
     "en": """Translate the text into English.
 Keep every number like [2] where it is. Copy figures exactly: "liegt mit 56 Prozent niedriger" is "is lower, at 56 percent".
 Keep German names of places and programmes. Add nothing.
+Umweltverbund: walking, cycling and public transport. MIV: car traffic. ÖPNV: public transport.
+Aufenthaltsqualität: how pleasant a place is to spend time in. Verweilen: spend time.
 Write only the translation.
 
 {text}""",

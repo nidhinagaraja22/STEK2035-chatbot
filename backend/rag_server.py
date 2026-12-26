@@ -8,6 +8,7 @@ New documents can be added while it runs if STEK_ADMIN_TOKEN is set.
 import os
 import re
 import secrets
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
@@ -28,6 +29,7 @@ OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:32b")
 EMBEDDING_MODEL = "intfloat/multilingual-e5-base"
 MAX_UPLOAD = 60 * 1024 * 1024
 STATIC = Path(__file__).parent / "static"
+FRESH = {"Cache-Control": "no-cache"}  # otherwise the browser keeps showing the old page after an update
 
 OFFICIAL_PROMPT = """Auszüge aus Dokumenten der Stadt Heidelberg:
 
@@ -40,6 +42,7 @@ Regeln:
 - Schreib Zahlen eindeutig, zum Beispiel: Der Anteil liegt bei 56 Prozent.
 - Ans Ende jedes Satzes kommt die Nummer des Auszugs in eckigen Klammern, zum Beispiel: Die Stadt baut neue Radwege [2].
 - Wenn sich Auszüge widersprechen, gilt das Stadtentwicklungskonzept 2035, danach der neuere Auszug.
+- Wir haben das Jahr {year}. Pläne für frühere Jahre stehen in der Vergangenheit, zum Beispiel: Für 2020 war ein Radweg geplant [2].
 - Lass Auszüge weg, die nicht zur Frage passen. Wenn keiner passt, sag das in einem Satz.
 
 Frage: {question}
@@ -52,7 +55,9 @@ CITIZEN_PROMPT = """Auszüge aus der Bürgerbeteiligung in Heidelberg:
 Fasse zusammen, was Bürgerinnen und Bürger zu dieser Frage gesagt haben. Nutze nur diese Auszüge.
 Regeln:
 - Drei bis fünf kurze, vollständige Sätze. Keine Überschrift, keine Liste.
-- Es sind Meinungen und Wünsche, keine Beschlüsse. Schreib zum Beispiel: Einige wünschen sich mehr Radwege [2].
+- Es sind Meinungen und Wünsche, keine Beschlüsse.
+- Bei einer Einzelmeinung schreib "Eine Person", zum Beispiel: Eine Person wünscht sich mehr Radwege [2].
+- Schreib "viele" nur, wenn das im Auszug steht. Sagen es mehrere Auszüge, schreib "Mehrere".
 - Bleib nah am Wortlaut der Auszüge und erfinde nichts dazu.
 - Schreib Zahlen eindeutig, zum Beispiel: Der Anteil liegt bei 56 Prozent.
 - Ans Ende jedes Satzes kommt die Nummer des Auszugs in eckigen Klammern.
@@ -161,6 +166,8 @@ def as_source(chunk):
 def source_name(chunk):
     year = chunk["publication_date"][:4]
     title = chunk["document_title"]
+    if chunk["authority_level"] == 5:
+        title += ", Einzelmeinung"
     if not year:
         return f"{title} (ohne Datum)"
     return title if year in title else f"{title} ({year})"
@@ -172,7 +179,8 @@ def answer(question, wanted, retriever, citizens, **search):
     if not chunks:
         return Answer(reply=language.NOTHING_FOUND[wanted], sources=[], side=side)
     context = "\n\n".join(f"[{n}] {source_name(c)}: {' '.join(c['text'].split())}" for n, c in enumerate(chunks, start=1))
-    reply = ask_ollama((CITIZEN_PROMPT if citizens else OFFICIAL_PROMPT).format(context=context, question=question))
+    reply = ask_ollama((CITIZEN_PROMPT if citizens else OFFICIAL_PROMPT).format(
+        context=context, question=question, year=date.today().year))
     reply, removed = check(reply, chunks, retriever.vocabulary, question)
     original = None
     if not reply:
@@ -200,7 +208,7 @@ def admin_only(x_admin_token: Annotated[str, Header()] = ""):
 
 @app.get("/", include_in_schema=False)
 def demo_page():
-    return FileResponse(STATIC / "index.html")
+    return FileResponse(STATIC / "index.html", headers=FRESH)
 
 
 @app.get("/hintergrund", include_in_schema=False)
@@ -212,7 +220,7 @@ def background():
 
 @app.get("/verwalten", include_in_schema=False)
 def admin_page():
-    return FileResponse(STATIC / "verwalten.html")
+    return FileResponse(STATIC / "verwalten.html", headers=FRESH)
 
 
 @app.get("/health")
