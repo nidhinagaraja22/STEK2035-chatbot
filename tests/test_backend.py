@@ -17,6 +17,8 @@ def retriever():
 
     # Stand-in for the model: use the stored vector of the best keyword match.
     def embed(text):
+        if isinstance(text, list):
+            return np.array([embed(t) for t in text])
         if text not in by_text:
             by_text[text] = r.vectors[np.argmax(r.keyword_scores(text.removeprefix("query: ")))]
         return by_text[text]
@@ -184,3 +186,11 @@ def test_strategy_comes_first_and_old_brochures_are_out(retriever):
     levels = [r["authority_level"] for r in results]
     assert levels == sorted(levels)
     assert not any("Neubürger" in r["document_title"] for r in results)
+
+
+def test_every_comment_is_a_source_of_its_own(retriever):
+    chunks = retriever.search("Was sagen Bürger über Autos in der Altstadt?", citizens=True)
+    comments = retriever.single_comments(chunks, "Was sagen Bürger über Autos in der Altstadt?")
+    assert len(comments) <= 8
+    assert not any("•" in c["text"] for c in comments)
+    assert len({c["text"] for c in comments}) == len(comments)

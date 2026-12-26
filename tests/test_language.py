@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import rag_server
-from backend.language import language_of, rewrite_prompt
+from backend.language import language_of, rewrite_prompt, same_content
 from backend.retrieval import Retriever
 
 IN_GERMAN = {
@@ -32,7 +32,11 @@ class FakeModel:
 @pytest.fixture(scope="module")
 def retriever():
     r = Retriever(None)
-    r.embed = lambda text: r.vectors[np.argmax(r.keyword_scores(text))]
+
+    def embed(text):
+        return np.array([embed(t) for t in text]) if isinstance(text, list) else r.vectors[np.argmax(r.keyword_scores(text))]
+
+    r.embed = embed
     return r
 
 
@@ -102,3 +106,23 @@ def test_planning_terms_are_replaced_before_translating():
     text = "Die Förderung des Umweltverbundes hat Priorität [3]."
     assert "Förderung von walking, cycling and public transport hat" in rewrite_prompt(text, "en")
     assert text in rewrite_prompt(text, "einfach")
+
+
+@pytest.mark.parametrize("english, fine", [
+    ("Space for 5,000 jobs is planned [1].", True),
+    ("Space for 5,000 jobs is planned.", False),
+    ("Space for 500 jobs is planned [1].", False),
+    ("Space for 5,000 jobs 正在规划 [1].", False),
+    ("Space for 5,000 jobs is planned [1].\n\n(Note: I translated the text.)", False),
+])
+def test_bad_translations_are_noticed(english, fine):
+    assert same_content("Platz für 5.000 Arbeitsplätze ist geplant [1].", english, "en") == fine
+
+
+def test_bad_translation_is_repeated_sentence_by_sentence(monkeypatch):
+    def model(prompt):
+        text = prompt.rsplit("\n\n", 1)[1]
+        return {"Erster Satz [1].": "First sentence [1].", "Zweiter Satz [2].": "第二 [2]."}.get(text, "First 第二 [1][2].")
+
+    monkeypatch.setattr(rag_server, "ask_ollama", model)
+    assert rag_server.rewrite("Erster Satz [1]. Zweiter Satz [2].", "en") == "First sentence [1]. Zweiter Satz [2]."

@@ -29,6 +29,7 @@ TERMS = {
     r"\bdes Umweltverbund(?:e?s)?\b": "von walking, cycling and public transport",
     r"\b(?:(?:der|dem|den) )?Umweltverbund\b": "walking, cycling and public transport",
     r"\bÖPNV\b": "public transport",
+    r"\bEine Person meint\b": "Eine Person sagt",  # became "One person means"
     r"\bdes ruhenden Verkehrs\b": "von parked cars",
     r"\bAufenthaltsqualität\b": "appeal as a place to spend time",
     r"\bMIV\b": "car traffic",
@@ -61,6 +62,19 @@ def language_of(text):
     if german == english:
         return None
     return "de" if german > english else "en"
+
+
+def same_content(german, rewritten, wanted):
+    """False if figures or sources changed, or if the model did something else than translate.
+
+    qwen2.5:32b switched to Chinese in the middle of an answer and added a note.
+    """
+    def figures(text):
+        return set(re.findall(r"\d+", re.sub(r"(?<=\d)[.,](?=\d)", "", text)))
+
+    other_script = re.search(r"[^\x00-\u024f\u2000-\u20ff]", rewritten)
+    added_lines = wanted == "en" and "\n" in rewritten and "\n" not in german
+    return bool(rewritten) and figures(german) == figures(rewritten) and not other_script and not added_lines
 
 
 def rewrite_prompt(text, wanted):

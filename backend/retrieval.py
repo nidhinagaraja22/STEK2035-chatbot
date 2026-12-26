@@ -35,7 +35,7 @@ REPLACED = {"stadtentwicklungsplan_2015", "web_pdf_neubuerger_de", "web_pdf_neub
 
 STOPWORDS = set("""
 aber alle als am an auch auf aus bei beim bis da das dass dem den der des die diese dieser
-durch ein eine einem einen einer eines er es etwas für gegen gibt haben hat ich ihr im in ist
+durch ein eine einem einen einer eines er es etwas für gegen geplant gibt haben hat ich ihr im in ist
 kann keine können man mehr mich mir mit muss müssen nach nicht noch nur oder ohne sein seine
 sich sie sind so soll sollen über um und uns unter vom von vor war waren was welche welchem
 welchen welcher welches wenn wer werden wie will wir wird wo wurde wurden zu zum zur zwischen
@@ -49,7 +49,7 @@ sagen steht erzähl erzählen erfahren möchte wissen neues infos information in
 
 BROKEN_WORD = re.compile(r"(?<=[a-zäöüß])(?:\xad\s*| ?-\s*\n\s*)(?=[a-zäöüß])(?!(?:und|oder|bzw|sowie)\b)")
 GLOSSARY_MARK = re.compile(r"(?<=[a-zäöüß])G\b|\sG(?=[\s.,;:)]|$)")  # "Umweltverbund G", explained in the appendix
-CHART_NUMBERS = re.compile(r"(?:(?<=\s)|^)(?:[\d.,%–+-]*\d[\d.,%–+-]*\s+){5,}")
+CHART_NUMBERS = re.compile(r"(?:(?<=\s)|^)(?:(?:[\d.,%–+-]*\d[\d.,%–+-]*|[%<>=–-]+)\s+){5,}")
 COMMENT_END = re.compile(r"(?:^|\s)OB\s*(?:\n|$)")  # after every comment in the online participation report
 FOOTER = re.compile(r"(?:SEITE \d+ VON \d+ )?(?:DOKUMENTATION (?:(?!SEITE).){0,150}?)?ERSTELLT DURCH KOKONSULT"
                     r"(?: GMBH & CO\.(?: KG)?)?(?: IM AUFTRAG DER STADT HEIDELBERG)?(?: \d\d\.\d\d\.\d{4})?"
@@ -232,3 +232,21 @@ class Retriever:
                 break
         # models rely most on what they read first, so the adopted strategy comes first
         return results if citizens else sorted(results, key=lambda c: c["authority_level"])
+
+    def single_comments(self, chunks, question, k=8):
+        """Split lists of comments and return the k best ones, each as a source of its own.
+
+        With several people in one source, models put them together into one person.
+        """
+        parts = []
+        for chunk in chunks:
+            comments = chunk["text"].split("\n")  # clean() puts every comment on its own line
+            if len(comments) == 1:
+                parts.append(chunk)
+                continue
+            for comment in comments:
+                text = comment.removeprefix("• ")
+                if len(tokenize(text)) > 1 and not any(text in p["text"] for p in parts):
+                    parts.append({**chunk, "text": text, "authority_level": 5})
+        scores = self.embed([f"passage: {p['text']}" for p in parts]) @ self.embed(f"query: {without_plan_name(question)}")
+        return [{**parts[i], "score": float(scores[i])} for i in np.argsort(-scores)[:k]]

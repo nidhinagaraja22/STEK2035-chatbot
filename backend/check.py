@@ -27,6 +27,9 @@ PURPOSE = re.compile(r",\s(?:um|damit|was|wodurch|sodass)\s[^,]+?(?=[.!?]?$)")
 NUMBER = re.compile(r"(\d+(?:[.,]\d+)*)(?:\s*(%|Prozent\b|€|Euro\b))?")
 UNIT = {"Prozent": "%", "€": "Euro"}
 PLANNED_FOR = re.compile(r"\b(?:[Ff]ür|[Bb]is|Ende|Jahr) (20\d\d)\b")
+POSSIBLE = re.compile(r"\b(?:kann|können|könnten?)\b")
+DECIDED = re.compile(r"\b(?:soll|sollen|plant|planen|geplant|wird)\b")
+NEARLY_LITERAL = 0.8
 PAST_TENSE = {"plant": "plante", "planen": "planten", "soll": "sollte", "sollen": "sollten"}
 MANY = re.compile(r"(?<![Ww]ie )\b([Vv])iele([nr]?)\b(?= (?:Menschen|Leute|Personen|Bürger|Teilnehm|Befragte|"
                   r"wünschen|fordern|wollen|möchten|finden|kritisieren))")
@@ -57,12 +60,31 @@ def invented_nouns(text, sources, vocabulary):
     one part is known.
     """
     nouns = tokenize(" ".join(re.findall(r"(?<=\s)[A-ZÄÖÜ][a-zäöüß]\w+", text)))
-    known = set().union(*sources) | vocabulary | {"text", "auszug", "textauszug"}
-    return [noun for noun in nouns if noun not in known and not any(len(w) > 6 and w in noun for w in known)]
+    here = set().union(*sources)
+    known = here | vocabulary | {"text", "auszug", "textauszug"}
+
+    def compound(noun):  # "Sommerhitze" is fine if the sources say "Hitze im Sommer"
+        return any(noun.startswith(a) and noun.endswith(b) and len(a) + len(b) >= len(noun) - 2
+                   for a in here for b in here if min(len(a), len(b)) > 3)
+
+    return [noun for noun in nouns
+            if noun not in known and not any(len(w) > 6 and w in noun for w in known) and not compound(noun)]
+
+
+def closest_passage(words, chunks, neighbours=0):
+    """The passage with the most common words, and how many of the words it has."""
+    best, closest = 0, ""
+    for comment in (line for chunk in chunks for line in chunk["text"].split("\n")):
+        passages = PASSAGE.split(comment)
+        for i, passage in enumerate(passages):
+            score = share(words, set(tokenize(passage))) if words else 0
+            if score > best:
+                best, closest = score, " ".join(passages[max(i - neighbours, 0):i + neighbours + 1])
+    return best, closest
 
 
 def adds_negation(text, words, chunks):
-    """True if the answer says "nicht" and the closest passage doesn't.
+    """True if the answer says "nicht", but not the closest passage or its neighbours in the same comment.
 
     gemma3:4b turned "es entsteht der Eindruck, das ist so gewollt" into "der
     Eindruck wird nicht geteilt". The other direction, a "nicht" that got lost, is
@@ -70,9 +92,21 @@ def adds_negation(text, words, chunks):
     """
     if not NEGATION.search(text):
         return False
-    passages = [p for c in chunks for p in PASSAGE.split(" ".join(c["text"].split())) if len(tokenize(p)) > 1]
-    closest = max(passages, key=lambda p: share(words, set(tokenize(p))), default="")
+    _, closest = closest_passage(words, chunks, neighbours=1)
     return not (NEGATION.search(closest) or LACK.search(closest))
+
+
+def possible_plans(reply, chunks):
+    """ "Das Ufer kann umgebaut werden" is an idea, not a decision, so "soll" becomes "könnte"."""
+    lines = []
+    for line in reply.split("\n"):
+        sentences = SENTENCE_END.split(line)
+        for i, sentence in enumerate(sentences):
+            score, closest = closest_passage(set(tokenize(SOURCE_NUMBER.sub("", sentence))), chunks)
+            if score >= NEARLY_LITERAL and POSSIBLE.search(closest) and not DECIDED.search(closest):
+                sentences[i] = re.sub(r"\bsoll(en)?\b", r"könnte\1", sentence).replace("könnteen", "könnten")
+        lines.append(" ".join(sentences))
+    return "\n".join(lines)
 
 
 def past_plans(reply, this_year):
@@ -120,7 +154,7 @@ def check(reply, chunks, vocabulary, question=""):
                 text = text.replace(purpose[0], "")
                 words = set(tokenize(text))
                 shares = [share(words, source) for source in sources]
-            if (max(shares) < MIN_SHARE or invented_nouns(text, sources, vocabulary)
+            if (max(shares) < MIN_SHARE or invented_nouns(text, [*sources, set(tokenize(question))], vocabulary)
                     or wrong_numbers(text, known_numbers) or adds_negation(text, words, chunks)):
                 removed.append(sentence)
                 continue

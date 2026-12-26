@@ -1,7 +1,7 @@
 """The bad sentences are real answers of qwen2.5:3b and gemma3:4b."""
 import pytest
 
-from backend.check import check, past_plans, some_not_many
+from backend.check import check, past_plans, possible_plans, some_not_many
 from backend.retrieval import Retriever, tokenize
 
 CHUNKS = [
@@ -51,8 +51,9 @@ def test_compounds_and_new_word_forms_are_not_invented(vocabulary):
 
 
 COMMENTS = [{"document_title": "Online-Beteiligung 2024", "text":
-    "- Fazit dieser Planung: Wohnraumdefizit für 30.750 Menschen. - Somit entsteht der Eindruck die Wohnraumknappheit "
-    "ist von den Stadtplanern so gewollt. OB Keine Reihenhäuser in der Bahnstadt. OB In den Stadtteilen fehlen Räume für Musik."}]
+    "• - Fazit dieser Planung: Wohnraumdefizit für 30.750 Menschen. - Somit entsteht der Eindruck die Wohnraumknappheit "
+    "ist von den Stadtplanern so gewollt.\n• Keine Reihenhäuser in der Bahnstadt.\n• In den Stadtteilen fehlen Räume für Musik.\n"
+    "• Die Kultur ist sehr stark. Ich sehe keinen Bedarf nach weiterer Stärkung. Investitionen in anderen Bereichen sind wichtiger."}]
 
 
 @pytest.mark.parametrize("sentence, removed", [
@@ -60,6 +61,7 @@ COMMENTS = [{"document_title": "Online-Beteiligung 2024", "text":
     ("Es entsteht der Eindruck, dass die Wohnraumknappheit von den Stadtplanern gewollt ist.", 0),
     ("Einige wünschen sich keine Reihenhäuser in der Bahnstadt.", 0),
     ("Räume für Musik sind in den Stadtteilen nicht vorhanden.", 0),
+    ("Die Kultur ist stark und braucht nicht mehr Investitionen, andere Bereiche sind wichtiger.", 0),
 ])
 def test_added_negation_is_removed(sentence, removed, vocabulary):
     assert len(check(sentence, COMMENTS, vocabulary)[1]) == removed
@@ -107,3 +109,17 @@ def test_invented_purpose_is_cut_off(vocabulary):
                           source, vocabulary)
     assert text == "Die Stadt plant einen besseren Schulweg in der Altstadt [1]."
     assert removed == ["um den Autoverkehr zu reduzieren"]
+
+
+def test_compound_of_words_from_the_sources_is_not_invented(vocabulary):
+    source = [{"document_title": "STEK", "text": "Gezielte Informationskampagnen und Warnungen helfen bei Hitze im Sommer"}]
+    assert check("Informationskampagnen und Warnungen helfen bei Sommerhitze [1].", source, vocabulary)[1] == []
+
+
+def test_an_idea_is_not_a_plan():
+    source = [{"text": "Innenstadt und Neckarufer können besser vernetzt, das Ufer als Promenade umgebaut werden."}]
+    assert possible_plans("Das Ufer soll als Promenade umgebaut werden [1].", source) == \
+        "Das Ufer könnte als Promenade umgebaut werden [1]."
+    decided = [{"text": "Das Ufer soll als Promenade umgebaut werden."}]
+    assert possible_plans("Das Ufer soll als Promenade umgebaut werden [1].", decided) == \
+        "Das Ufer soll als Promenade umgebaut werden [1]."

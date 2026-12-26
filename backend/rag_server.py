@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from backend import documents, language
-from backend.check import check, past_plans, some_not_many
+from backend.check import SENTENCE_END, check, past_plans, possible_plans, some_not_many
 from backend.retrieval import Retriever, asks_for_opinions, for_the_city, is_vague
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
@@ -38,6 +38,7 @@ OFFICIAL_PROMPT = """Auszüge aus Dokumenten der Stadt Heidelberg:
 Beantworte die Frage nur mit diesen Auszügen.
 Regeln:
 - Drei bis fünf kurze, vollständige Sätze. Keine Überschrift, keine Liste.
+- Beginn mit dem Stadtentwicklungskonzept 2035, wenn es etwas zur Frage sagt. Nenne konkrete Ziele und Zahlen.
 - Bleib nah am Wortlaut der Auszüge und erfinde nichts dazu.
 - Schreib Zahlen eindeutig, zum Beispiel: Der Anteil liegt bei 56 Prozent.
 - Ans Ende jedes Satzes kommt die Nummer des Auszugs in eckigen Klammern, zum Beispiel: Die Stadt baut neue Radwege [2].
@@ -58,8 +59,8 @@ Fasse zusammen, was die Teilnehmenden zu dieser Frage gesagt haben. Nutze nur di
 Regeln:
 - Drei bis fünf kurze, vollständige Sätze. Keine Überschrift, keine Liste.
 - Es sind Meinungen und Wünsche, keine Beschlüsse.
-- Jeder Punkt • ist der Beitrag einer anderen Person. Vermische sie nicht in einem Satz.
-- Bei einem einzelnen Beitrag schreib "Eine Person", zum Beispiel: Eine Person wünscht sich mehr Radwege [2].
+- Jede Einzelmeinung ist von einer anderen Person. Fass nie zwei davon zu einer Person zusammen.
+- Bei einer Einzelmeinung schreib "Eine Person", zum Beispiel: Eine Person wünscht sich mehr Radwege [2].
 - Übernimm Orte genau, auch wenn die Frage einen anderen Ort nennt.
 - Schreib "viele" nur, wenn das im Auszug steht. Sagen es mehrere Auszüge, schreib "Mehrere".
 - Bleib nah am Wortlaut der Auszüge und erfinde nichts dazu.
@@ -177,21 +178,34 @@ def source_name(chunk):
     return title if year in title else f"{title} ({year})"
 
 
+def rewrite(text, wanted):
+    """Translate or simplify. If something went wrong, do it sentence by sentence and keep the German where it fails again."""
+    result = ask_ollama(language.rewrite_prompt(text, wanted))
+    if language.same_content(text, result, wanted):
+        return result
+    sentences = SENTENCE_END.split(text)
+    results = [ask_ollama(language.rewrite_prompt(sentence, wanted)) for sentence in sentences]
+    return " ".join(new if language.same_content(old, new, wanted) else old
+                    for old, new in zip(sentences, results, strict=True))
+
+
 def answer(question, wanted, retriever, citizens, **search):
     side = "citizens" if citizens else "official"
     chunks = retriever.search(question, citizens=citizens, **search)
     if not chunks:
         return Answer(reply=language.NOTHING_FOUND[wanted], sources=[], side=side)
+    if citizens:
+        chunks = retriever.single_comments(chunks, question)
     context = "\n\n".join(f"[{n}] {source_name(c)}: {c['text']}" for n, c in enumerate(chunks, start=1))
     reply = ask_ollama((CITIZEN_PROMPT if citizens else OFFICIAL_PROMPT).format(
         context=context, question=question, year=date.today().year))
     reply, removed = check(reply, chunks, retriever.vocabulary, question)
-    reply = some_not_many(reply, chunks) if citizens else past_plans(reply, date.today().year)
+    reply = some_not_many(reply, chunks) if citizens else past_plans(possible_plans(reply, chunks), date.today().year)
     original = None
     if not reply:
         reply = language.UNCLEAR[wanted]
     elif wanted in language.REWRITE:
-        original, reply = reply, ask_ollama(language.rewrite_prompt(reply, wanted))
+        original, reply = reply, rewrite(reply, wanted)
     return Answer(reply=reply, original=original, removed=removed, sources=[as_source(c) for c in chunks], side=side)
 
 
