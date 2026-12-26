@@ -25,12 +25,14 @@ Open http://localhost:8000. The first question takes longer because the embeddin
 is downloaded and loaded. On Windows set the variable first: `set OLLAMA_MODEL=gemma3:4b`. With a large
 GPU leave it out, the default is `qwen2.5:32b`.
 
-On the Data Lab (JupyterHub) one command does all of this and prints the address to open. Models and packages
-are kept in `~/vault`, the only folder that survives a restart:
+On the Data Lab (JupyterHub) one command does all of this. Models and packages are kept in `~/vault`, the only
+folder that survives a restart:
 
 ```bash
 bash scripts/datalab.sh                 # or: bash scripts/datalab.sh gemma3:27b
 ```
+
+The Data Lab doesn't forward web pages, so the chatbot opens in a notebook there: `chatbot.ipynb`.
 
 | Endpoint | |
 |---|---|

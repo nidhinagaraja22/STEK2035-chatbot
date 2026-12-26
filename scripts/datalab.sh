@@ -12,6 +12,7 @@ export PATH="$PATH:$HOME/vault/ollama/bin"
 
 [ -d .venv ] || python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install -q -r backend/requirements.txt
+python3 -m pip install -q anywidget  # for chatbot.ipynb, which runs in Jupyter's own Python
 
 if ! command -v ollama > /dev/null; then
     echo "Installing Ollama in ~/vault/ollama"
@@ -38,7 +39,5 @@ fi
 ollama pull "$MODEL"
 ollama run "$MODEL" "" > /dev/null  # loads it, so the first question doesn't time out
 
-if [ -n "$JUPYTERHUB_SERVICE_PREFIX" ]; then
-    echo "Open https://compute.data-lab.site${JUPYTERHUB_SERVICE_PREFIX}proxy/8000/"
-fi
+echo "Reload this browser tab once, then open chatbot.ipynb and run the cell. The address below only works on the server."
 OLLAMA_MODEL=$MODEL .venv/bin/python -m uvicorn backend.rag_server:app --port 8000
