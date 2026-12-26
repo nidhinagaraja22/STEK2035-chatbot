@@ -1,4 +1,5 @@
 """Checks the parts that broke before. Runs without the embedding model and without Ollama."""
+import re
 from datetime import date
 
 import numpy as np
@@ -162,3 +163,9 @@ def test_single_opinions_are_marked_for_the_model(retriever):
     report = next(c for c in retriever.chunks if c["authority_level"] == 4)
     assert "Einzelmeinung" in rag_server.source_name(opinion)
     assert "Einzelmeinung" not in rag_server.source_name(report)
+
+
+def test_page_works_behind_a_proxy(client):
+    """On the Data Lab the page is at /user/<name>/proxy/8000/, so links must not start with a slash."""
+    for path in ("/", "/verwalten"):
+        assert not re.search(r"""(?:fetch\(|url\()["'`]?/""", client.get(path).text)

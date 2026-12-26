@@ -83,7 +83,7 @@ async function errorText(response) {
 }
 
 async function showDocuments() {
-  const documents = await (await fetch("/documents")).json();
+  const documents = await (await fetch("documents")).json();
   document.getElementById("list").replaceChildren(...documents.map(doc => {
     const item = element("li", "");
     const text = element("div", doc.title);
@@ -104,7 +104,7 @@ async function showDocuments() {
 async function removeDocument(doc) {
   if (!token.value) { statusLine.textContent = "Zum Löschen bitte erst das Passwort eingeben."; token.focus(); return; }
   if (!confirm(`„${doc.title}“ löschen?`)) return;
-  const response = await fetch(`/documents/${doc.id}`, {method: "DELETE", headers: {"X-Admin-Token": token.value}});
+  const response = await fetch(`documents/${doc.id}`, {method: "DELETE", headers: {"X-Admin-Token": token.value}});
   statusLine.textContent = response.ok ? `„${doc.title}“ ist gelöscht.` : await errorText(response);
   showDocuments();
 }
@@ -115,7 +115,7 @@ form.onsubmit = async event => {
   button.disabled = true;
   statusLine.textContent = "Das PDF wird gelesen, bei langen Dokumenten dauert das ein paar Minuten.";
   try {
-    const response = await fetch("/documents", {method: "POST", headers: {"X-Admin-Token": token.value}, body: new FormData(form)});
+    const response = await fetch("documents", {method: "POST", headers: {"X-Admin-Token": token.value}, body: new FormData(form)});
     if (response.ok) {
       const doc = await response.json();
       statusLine.textContent = `„${doc.title}“ ist jetzt enthalten (${doc.chunks} Abschnitte).`;

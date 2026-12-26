@@ -27,7 +27,7 @@ header { padding-top: 32px; }
   background:
     linear-gradient(transparent 75%, var(--night)),
     linear-gradient(100deg, rgb(19 33 43 / .8) 25%, rgb(19 33 43 / .1) 65%),
-    url(/hintergrund) 70% bottom / cover;
+    url(hintergrund) 70% bottom / cover;
 }
 h1 { font-size: 34px; line-height: 1.15; font-weight: 600; margin: 0 0 8px; max-width: 18em; }
 header p { margin: 0 0 24px; color: #c3d0d7; max-width: 56ch; }
@@ -79,7 +79,7 @@ footer { max-width: 1080px; margin: 0 auto; padding: 0 24px 40px; font-size: 15p
     padding-bottom: 270px;
     background:
       linear-gradient(var(--night) calc(100% - 290px), transparent calc(100% - 230px) 85%, var(--night)),
-      url(/hintergrund) 70% bottom / max(100%, 740px) auto;
+      url(hintergrund) 70% bottom / max(100%, 740px) auto;
   }
   h1 { font-size: 27px; }
   #result { grid-template-columns: 1fr; }
@@ -243,7 +243,7 @@ form.onsubmit = async event => {
   statusLine.textContent = text.waiting;
   bringIntoView(statusLine, "nearest");
   try {
-    const response = await fetch("/compare", {
+    const response = await fetch("compare", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({message: question.value, language}),
@@ -306,7 +306,7 @@ document.getElementById("languages").onchange = event => {
   if (askAgain) form.requestSubmit();
 };
 
-fetch("/documents").then(response => response.json()).then(list => { documents = list; showLatest(); }).catch(() => {});
+fetch("documents").then(response => response.json()).then(list => { documents = list; showLatest(); }).catch(() => {});
 
 // links like /?lang=en&frage=cycling start directly with the answer
 const parameters = new URLSearchParams(location.search);
